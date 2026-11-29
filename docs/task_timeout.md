@@ -74,6 +74,8 @@ The persisted execution GPU and estimated completion time MUST remain immutable 
 
 Execution Timeout covers only the period from `TaskStarted` until score submission or task-error reporting. It MUST NOT include queue waiting, creator validation, or result upload.
 
+When a selected Node does not submit a score and does not call `ReportTaskError`, the execution-stage deadline aborts the task with `TaskAbortTimeout`. That path covers responsibility-unknown local failures where the Node MUST stay silent. Deterministic TaskArgs failures MUST use the protocol error-report path instead. The two paths, creator-visible `error_message`, and fee contrast are specified in [task_error_reporting.md](./task_error_reporting.md).
+
 SDFT LoRA MUST retain its creator-supplied Timeout for the complete task lifecycle and MUST NOT enter execution-parameter calibration or the normal SD, LLM, and video staged timeout flow.
 
 ## Creator Validation Timeout

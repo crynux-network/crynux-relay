@@ -248,9 +248,11 @@ The public `POST /v1/inference_tasks/:task_id_commitment/abort_reason` API MUST 
 
 Every other aborted reason MUST refund the task fee. A node execution `TaskAbortTimeout` and `TaskAbortResultUploadTimeout` MUST apply the corresponding node health penalty and health exclusion rule. Short-term health MUST NOT permanently kick out a node. Permanent QoS kickout MUST depend only on the long-term QoS condition after the required sample count. Queue timeout and creator cancellation MUST NOT penalize a node. Complete deadline, fee, Node Busy, and finish behavior is specified in [task_timeout.md](./task_timeout.md).
 
-## Error Reporting
+## Error Reporting in Validation
 
-Nodes can report execution errors (e.g., invalid task parameters) via the `ReportTaskError` API. This transitions the task to `TaskErrorReported`. During group validation, if one node reports an error while the other two submit matching results, the error-reporting node is treated as having submitted an incorrect result and is invalidated (slashed).
+Protocol `ReportTaskError`, `TaskErrorReported`, creator-visible `error_message`, and the contrast with execution timeout are specified in [task_error_reporting.md](./task_error_reporting.md).
+
+During group validation, a member in `TaskErrorReported` is a submitted result, not a skipped member. If one Node reports an error while the other two submit matching scores, the error-reporting Node is treated as having submitted an incorrect result and is invalidated (slashed). Complete group outcome tables in this document remain authoritative for mixed `TaskScoreReady` / `TaskErrorReported` / `TaskEndAborted` members.
 
 ## Configuration
 

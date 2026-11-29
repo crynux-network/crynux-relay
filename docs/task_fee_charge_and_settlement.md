@@ -104,6 +104,10 @@ For `TaskAbortCreatorValidationTimeout`, Relay MUST settle only that task's own 
 
 `TaskAbortTimeout`, `TaskAbortResultUploadTimeout`, `TaskAbortCreatorCancelled`, `TaskAbortModelDownloadFailed`, `TaskAbortIncorrectResult`, `TaskAbortTaskFeeTooLow`, `TaskAbortGroupTimeout`, and `TaskAbortErrorReported` MUST use the `TaskEndAborted` full-refund rule and MUST NOT create task income.
 
+`TaskAbortErrorReported` MUST refund the full task fee because the task was rejected for a deterministic argument error and did not produce a successful paid GPU execution result. Relay MUST NOT pay the selected Node for detecting an invalid task. Protocol behavior for this abort reason is specified in [task_error_reporting.md](./task_error_reporting.md).
+
+`TaskAbortTimeout` after a silent Node on the execution stage also refunds the full task fee under the same ledger rule, and MUST apply the Node health penalty specified in [task_timeout.md](./task_timeout.md). Refund alone MUST NOT be read as identical protocol meaning for ErrorReported and Timeout.
+
 Task statistics MUST classify `TaskAbortCreatorValidationTimeout` as aborted. Income statistics MUST include its actual ledger income events and MUST NOT infer income eligibility only from a success terminal state.
 
 ## Settlement and Distribution Rules

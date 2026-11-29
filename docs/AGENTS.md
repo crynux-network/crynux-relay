@@ -14,10 +14,11 @@
 | [node_quit_and_unstake.md](./node_quit_and_unstake.md) | Node quit, Relay admin unstake, on-chain recovery unstake, kickout, and slash precedence |
 | [task_timeout.md](./task_timeout.md) | Queue, execution, creator-validation, and result-upload deadlines with abort, fee, Node Busy, health, and API behavior |
 | [queue_timeout.md](./queue_timeout.md) | Creator-supplied queue wait budget for flexible pricing, default and max configuration, create contract, and resolved deadline |
-| [task_validation_and_slashing.md](./task_validation_and_slashing.md) | Validation task lifecycle, result comparison, and slashing conditions |
+| [task_validation_and_slashing.md](./task_validation_and_slashing.md) | VSS validation lifecycle, result comparison including `TaskErrorReported` members, and slashing conditions |
 | [deterministic_execution.md](./deterministic_execution.md) | Operational determinism, rare LLM result divergence, token-decision boundaries, and execution-mode validation requirements |
 | [task_tracing.md](./task_tracing.md) | Admin task trace target, lifecycle timestamps, model-ready candidate snapshots, validation, upload, and missing-data reporting |
-| [task_error_reporting.md](./task_error_reporting.md) | Node task diagnostic signature authorization, protocol isolation, idempotent storage, and Admin exact-query contract |
+| [task_error_reporting.md](./task_error_reporting.md) | Protocol deterministic task-error path versus execution timeout, `ReportTaskError`, creator-visible `error_message`, and fee/health contrast |
+| [task_error_diagnostic.md](./task_error_diagnostic.md) | Node task diagnostic signature authorization, protocol isolation, idempotent storage, and Admin exact-query contract |
 | [task_history_retention.md](./task_history_retention.md) | Configurable retention cleanup for terminal inference tasks, node task errors, task artifacts, and the `events` stream |
 | [passive_slash_model.md](./passive_slash_model.md) | Passive slash review mode, slash evidence capture, pending slash states, and admin approval flow |
 | [relay_event_stream.md](./relay_event_stream.md) | Relay `events` table, v1 event APIs, node watcher polling, and single-shot model file download events |
@@ -28,7 +29,7 @@
 | [all_nodes_data.md](./all_nodes_data.md) | Historical joined-node public snapshot, join upsert behavior, quit retention, and SyncNetwork refresh rules |
 | [deposit_withdraw_and_risk_control.md](./deposit_withdraw_and_risk_control.md) | Deposit and withdrawal lifecycle across Relay and Wallet, relay account ledger, and risk control checks |
 | [deposit-withdraw-only-networks.md](./deposit-withdraw-only-networks.md) | Deposit and withdrawal only network configuration, processing, BenefitAddress |
-| [task_fee_charge_and_settlement.md](./task_fee_charge_and_settlement.md) | Task fee charge, refund, settlement split, and rounding rules in relay account ledger |
+| [task_fee_charge_and_settlement.md](./task_fee_charge_and_settlement.md) | Task fee charge, refund, settlement split, rounding rules, and `TaskAbortErrorReported` refund rationale |
 | [delegated_staking.md](./delegated_staking.md) | Delegation state sync, total-staking selection impact, income split, and delegated staking API surface |
 | [historical_and_estimated_delegation_apr.md](./historical_and_estimated_delegation_apr.md) | Historical delegation APR and estimated next delegation APR definitions, difference, and calculation |
 | [stakeable_node_list_filter_and_sorting.md](./stakeable_node_list_filter_and_sorting.md) | Snapshot-backed filtering and sorting for the Portal stakeable node list |
