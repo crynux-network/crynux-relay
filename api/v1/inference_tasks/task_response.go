@@ -45,6 +45,7 @@ type InferenceTask struct {
 	RequestedModelCacheConfig json.RawMessage `json:"requested_model_cache_config,omitempty"`
 	AbortReason         models.TaskAbortReason  `json:"abort_reason"`
 	TaskError           models.TaskError        `json:"task_error"`
+	ErrorMessage        string                  `json:"error_message"`
 	Score               string                  `json:"score"`
 	QOSScore            uint64                  `json:"qos_score"`
 	SelectedNode        string                  `json:"selected_node"`

@@ -16,6 +16,10 @@ import (
 type ReportTaskErrorInput struct {
 	TaskIDCommitment string           `path:"task_id_commitment" json:"task_id_commitment" description:"Task id commitment" validate:"required"`
 	TaskError        models.TaskError `json:"task_error" description:"Task error" validate:"required"`
+	// ErrorMessage is optional for backward compatibility with Nodes that only
+	// sign task_id_commitment and task_error. omitempty keeps empty values out
+	// of signature verification JSON so those legacy signatures still verify.
+	ErrorMessage string `json:"error_message,omitempty" description:"Creator-visible deterministic TaskArgs failure message"`
 }
 
 type ReportTaskErrorInputWithSignature struct {
@@ -56,6 +60,7 @@ func ReportTaskError(c *gin.Context, in *ReportTaskErrorInputWithSignature) (*re
 	}
 
 	task.TaskError = in.TaskError
+	task.ErrorMessage = in.ErrorMessage
 	for range 3 {
 		err = service.SetTaskStatusErrorReported(c.Request.Context(), config.GetDB(), task)
 		if err == nil {
