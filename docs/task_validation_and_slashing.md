@@ -250,9 +250,9 @@ Every other aborted reason MUST refund the task fee. A node execution `TaskAbort
 
 ## Error Reporting in Validation
 
-Protocol `ReportTaskError`, `TaskErrorReported`, creator-visible `error_message`, and the contrast with execution timeout are specified in [task_error_reporting.md](./task_error_reporting.md).
+Protocol task-error reporting is specified in [task_error_reporting.md](./task_error_reporting.md).
 
-During group validation, a member in `TaskErrorReported` is a submitted result, not a skipped member. If one Node reports an error while the other two submit matching scores, the error-reporting Node is treated as having submitted an incorrect result and is invalidated (slashed). Complete group outcome tables in this document remain authoritative for mixed `TaskScoreReady` / `TaskErrorReported` / `TaskEndAborted` members.
+During group validation, a member in `TaskErrorReported` is a submitted result, not a skipped member. If one Node reports an error while the other two submit matching scores, the error-reporting Node is treated as having submitted an incorrect result and is invalidated (slashed).
 
 ## Configuration
 

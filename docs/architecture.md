@@ -6,8 +6,6 @@ This document specifies the high-level architecture and terminology for Crynux R
 
 Crynux Relay is a single off-chain service that coordinates nodes, tasks, account state, statistics, and blockchain projections across multiple configured blockchain networks. Tasks are scheduled and dispatched by Relay. Tasks are not partitioned by blockchain network.
 
-Task protocol failure outcomes after Node selection are covered by protocol error reporting and Relay-owned execution timeout. Those paths are specified in [task_error_reporting.md](./task_error_reporting.md) and [task_timeout.md](./task_timeout.md).
-
 Relay MUST NOT be described as multiple Relay networks. Relay has one service-level state model. Blockchain-specific state is partitioned by blockchain network keys.
 
 Each configured blockchain network has its own contracts, blockchain processor, cursor, events, deposits, withdrawals, staking state, delegated staking state, and chain-specific projection data. Relay MUST keep blockchain-derived state isolated by network unless a document explicitly defines an aggregate across configured blockchain networks.
