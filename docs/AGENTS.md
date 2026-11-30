@@ -14,10 +14,11 @@
 | [node_quit_and_unstake.md](./node_quit_and_unstake.md) | Node quit, Relay admin unstake, on-chain recovery unstake, kickout, and slash precedence |
 | [task_timeout.md](./task_timeout.md) | Queue, execution, creator-validation, and result-upload deadlines with abort, fee, Node Busy, health, and API behavior |
 | [queue_timeout.md](./queue_timeout.md) | Creator-supplied queue wait budget for flexible pricing, default and max configuration, create contract, and resolved deadline |
-| [task_validation_and_slashing.md](./task_validation_and_slashing.md) | Validation task lifecycle, result comparison, and slashing conditions |
+| [task_validation_and_slashing.md](./task_validation_and_slashing.md) | VSS validation lifecycle, result comparison, and slashing conditions |
 | [deterministic_execution.md](./deterministic_execution.md) | Operational determinism, rare LLM result divergence, token-decision boundaries, and execution-mode validation requirements |
 | [task_tracing.md](./task_tracing.md) | Admin task trace target, lifecycle timestamps, model-ready candidate snapshots, validation, upload, and missing-data reporting |
-| [task_error_reporting.md](./task_error_reporting.md) | Node task diagnostic signature authorization, protocol isolation, idempotent storage, and Admin exact-query contract |
+| [task_error_reporting.md](./task_error_reporting.md) | Protocol task-error reporting versus execution timeout |
+| [task_error_diagnostic.md](./task_error_diagnostic.md) | Node task diagnostic storage and Admin query |
 | [task_history_retention.md](./task_history_retention.md) | Configurable retention cleanup for terminal inference tasks, node task errors, task artifacts, and the `events` stream |
 | [passive_slash_model.md](./passive_slash_model.md) | Passive slash review mode, slash evidence capture, pending slash states, and admin approval flow |
 | [relay_event_stream.md](./relay_event_stream.md) | Relay `events` table, v1 event APIs, node watcher polling, and single-shot model file download events |
@@ -49,6 +50,16 @@ Prompt rendering, chat templates, processor behavior, tools and tool history ins
 
 Relay documentation MUST retain Relay-owned validation, persistence, scheduling, transport, and task lifecycle protocols. It MUST NOT duplicate or redefine Bridge API adaptation or gpt-task execution facts. Model pages MUST NOT be implemented as Relay runtime model-ID allowlists.
 
+## Architecture Document Scope
+
+[architecture.md](./architecture.md) MUST stay concise and programmatic.
+
+It MUST describe only the system boundary, major components and their responsibilities at a high level, and terminology rules for the Relay service and configured blockchain networks.
+
+It MUST NOT contain specialty-topic contracts such as task error reporting, timeout tables, fee ledger rules, validation comparison algorithms, or other implementable detail owned by another document in the Documentation Index.
+
+All such detail MUST go into the dedicated document that owns the topic. When architecture names a component or flow, it MUST link to that dedicated document instead of restating its rules.
+
 ## Doc Update Requirements
 
 When updating documentation files:
@@ -58,13 +69,12 @@ When updating documentation files:
    - Logical relationship with existing sections
    - Document flow and narrative
    - Where readers would naturally expect to find the information
-3. Integrate new content naturally into existing sections when possible:
-   - Add as a paragraph within a relevant section
-   - Extend an existing list or table
-   - Add as a subsection under an appropriate parent section
-   - Distribute across multiple sections if a feature affects different parts of the document
+3. Integrate new content into the dedicated normative section that owns the topic
 4. Do NOT simply create a new top-level section and place all new content there
 5. Only create a new section if the topic is truly distinct from all existing content
+6. Do NOT add detail into [architecture.md](./architecture.md); follow Architecture Document Scope above
+7. Do NOT introduce a new feature by appending it to an example list, an illustrative phrase, an index blurb, an overview paragraph, or any other summary-style text. Write the full contract in the dedicated document or section that owns the topic. Update a summary or index line only when that line's own wording must change to stay accurate, and keep it as a short pointer rather than a growing feature catalog
+8. Overview paragraphs and document introductions MUST describe the document's own scope. They MUST NOT list every related specialty document or restate specialty-topic rules. Link to a dedicated document only when the reader needs that pointer to navigate, and keep the pointer short
 
 Write documentation as a specification.
 

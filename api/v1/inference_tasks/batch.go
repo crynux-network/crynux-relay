@@ -63,6 +63,7 @@ type BatchStatusItem struct {
 	Status                  models.TaskStatus       `json:"status"`
 	AbortReason             models.TaskAbortReason  `json:"abort_reason"`
 	TaskError               models.TaskError        `json:"task_error"`
+	ErrorMessage            string                  `json:"error_message"`
 	Sequence                uint64                  `json:"sequence,omitempty"`
 	SamplingSeed            string                  `json:"sampling_seed,omitempty"`
 	ExecutionGPU            string                  `json:"execution_gpu,omitempty"`
@@ -404,6 +405,7 @@ func GetTaskBatchStatus(c *gin.Context, in *BatchStatusInputWithSignature) (*Bat
 		results[i].Status = task.Status
 		results[i].AbortReason = task.AbortReason
 		results[i].TaskError = task.TaskError
+		results[i].ErrorMessage = task.ErrorMessage
 		results[i].Sequence = uint64(task.ID)
 		results[i].SamplingSeed = task.SamplingSeed
 		results[i].ExecutionGPU = task.ExecutionGPU

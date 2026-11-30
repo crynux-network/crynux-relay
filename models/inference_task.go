@@ -137,8 +137,8 @@ type InferenceTask struct {
 	Status           TaskStatus `json:"status"`
 	TaskType         TaskType   `json:"task_type" gorm:"index"`
 	TaskVersion      string     `json:"task_version"`
-	ModelName string `json:"model_name" gorm:"size:512;not null;default:''"`
-	DType     string `json:"dtype" gorm:"column:dtype;size:64;not null;default:''"`
+	ModelName        string     `json:"model_name" gorm:"size:512;not null;default:''"`
+	DType            string     `json:"dtype" gorm:"column:dtype;size:64;not null;default:''"`
 	// RequiredModelFileHashes and RequiredModelFileSourceHashes are sorted
 	// concatenations of 32-byte hashes of the exact and revision-less model files.
 	RequiredModelFileHashes       []byte `json:"-" gorm:"type:longblob;not null"`
@@ -150,13 +150,13 @@ type InferenceTask struct {
 	// RequireLinuxCuda is set at creation when the task can run only on
 	// docker or Linux GPU-name platforms.
 	RequireLinuxCuda bool   `json:"require_linux_cuda" gorm:"column:require_linux_cuda;not null;default:false"`
-	Timeout uint64 `json:"timeout"`
+	Timeout          uint64 `json:"timeout"`
 	// QueueTimeout is the resolved queue wait in seconds for normal SD/LLM tasks.
-	QueueTimeout     uint64 `json:"queue_timeout"`
-	MinVRAM          uint64 `json:"min_vram"`
-	RequiredGPU      string `json:"required_gpu"`
-	RequiredGPUVRAM  uint64 `json:"required_gpu_vram"`
-	TaskFee          BigInt `json:"task_fee"`
+	QueueTimeout    uint64 `json:"queue_timeout"`
+	MinVRAM         uint64 `json:"min_vram"`
+	RequiredGPU     string `json:"required_gpu"`
+	RequiredGPUVRAM uint64 `json:"required_gpu_vram"`
+	TaskFee         BigInt `json:"task_fee"`
 	// Priority orders queued tasks for dispatch: task_fee divided by the
 	// VRAM-weighted estimated node seconds, floored to an integer.
 	Priority                BigInt          `json:"priority" gorm:"type:decimal(65,0);not null;default:0"`
@@ -174,6 +174,7 @@ type InferenceTask struct {
 	ModelIDs                StringArray     `json:"model_ids" gorm:"type:text"`
 	AbortReason             TaskAbortReason `json:"abort_reason"`
 	TaskError               TaskError       `json:"task_error"`
+	ErrorMessage            string          `json:"error_message" gorm:"type:text"`
 	Score                   string          `json:"score" gorm:"type:text"`
 	QOSScore                sql.NullInt64   `json:"qos_score"`
 	SelectedNode            string          `json:"selected_node"`

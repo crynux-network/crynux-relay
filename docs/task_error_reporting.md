@@ -1,84 +1,65 @@
-# Task Error Diagnostic Reporting
+# Task Error Reporting
 
-This document specifies Relay storage, authorization, and administrative access for Node task execution diagnostics.
+This document specifies the Relay protocol for deterministic task-argument failures reported by Nodes, and how that path differs from execution timeout.
 
-## Protocol Isolation
+Node-side classification of `TaskInvalid` versus `TaskExecutionError` is specified in the Node `task_error_reporting.md` document. Diagnostic traceback storage is specified in [task_error_diagnostic.md](./task_error_diagnostic.md). Validation-group comparison rules for `TaskErrorReported` members are specified in [task_validation_and_slashing.md](./task_validation_and_slashing.md). Fee ledger effects are specified in [task_fee_charge_and_settlement.md](./task_fee_charge_and_settlement.md). Execution-stage deadlines are specified in [task_timeout.md](./task_timeout.md).
 
-Task error diagnostics MUST remain separate from the Task protocol. Accepting, rejecting, or storing a diagnostic report MUST NOT change Task status, QoS, settlement, validation, refund, invalidation, or slashing behavior.
+## Two Protocol Failure Paths
 
-The existing protocol error report MUST remain limited to `TaskInvalid`. All other unfinished Tasks MUST retain the existing Relay timeout behavior.
+Relay recognizes exactly two protocol outcomes for a selected Node that does not complete a successful score submission:
 
-Relay MUST accept a diagnostic report after its Task reaches any terminal status.
+| Path | Node action | Relay status progress | Typical terminal abort reason |
+|------|-------------|----------------------|-------------------------------|
+| Deterministic task error | MUST call `ReportTaskError` | `TaskStarted` / `TaskParametersUploaded` → `TaskErrorReported` → creator validation → often `TaskEndAborted` with `TaskAbortErrorReported` | `TaskAbortErrorReported` |
+| Responsibility-unknown execution failure | MUST NOT call `ReportTaskError` | Task remains `TaskStarted` / `TaskParametersUploaded` until the execution deadline | `TaskAbortTimeout` |
 
-## Node Report API
+A deterministic task error is a failure that every honest Node MUST reproduce for the same TaskArgs (for example, unsupported task arguments for the selected model). A responsibility-unknown failure is any other local failure where Relay cannot assume every Node would fail the same way (for example, download failure, out-of-memory, or an unclassified exception).
 
-Nodes MUST submit diagnostic reports to:
+Relay MUST NOT treat diagnostic `POST /v2/tasks/:task_id_commitment/node_error` as a protocol error report. Diagnostics MUST NOT change Task status or settlement.
 
-`POST /v2/tasks/:task_id_commitment/node_error`
+## ReportTaskError API and State
 
-The signed request data MUST contain:
+The selected Node MUST report a deterministic task error through the existing `ReportTaskError` API while the task is in `TaskStarted` or an equivalent pre-score status accepted by that API.
 
-- `node_address`;
-- `task_id_commitment`;
-- `task_args`;
-- `error_type`;
-- `message`;
-- `stack_trace`;
-- `gpu_count`;
-- `gpu_model`;
-- `gpu_vram_mb`;
-- `executor_mode`.
+A successful protocol report MUST:
 
-The request envelope MUST also contain `captured_at`, `timestamp`, and `signature`. `captured_at` MUST be an `int64` Node capture time and MUST be stored with the report, but MUST NOT be included in the signed data. `task_args` MUST contain the complete Task arguments used by the Node. `stack_trace` MUST contain the complete traceback when one exists, or the Node-generated no-traceback explanation. `gpu_count` MUST be the number of selected worker GPUs. `gpu_model` MUST be the aggregated selected GPU model name without the executor marker. `gpu_vram_mb` MUST be the per-card VRAM total in MB as a single integer; the selected worker GPUs are of one identical model, so one value describes every card. `executor_mode` MUST be `tensor_parallel` or `device_map` and MUST reflect the Node-effective worker mode at capture time.
+1. Store the task error classification enum on the task (today: `TaskErrorParametersValidationFailed`).
+2. Transition the task to `TaskErrorReported`.
+3. Start the creator-validation deadline for that task, as specified for `TaskErrorReported` in [task_timeout.md](./task_timeout.md).
 
-Relay MUST canonicalize only the ten signed fields as JSON using lexicographically sorted object keys and compact separators. Relay MUST append the base-10 `timestamp` without a separator and MUST verify the secp256k1 signature against the Keccak-256 hash of those bytes. The timestamp MUST be within 60 seconds of Relay time.
+`TaskErrorReported` is a submitted protocol result, symmetric with `TaskScoreReady`. Creator validation MUST still run. Entering `TaskErrorReported` MUST NOT skip single-task validation or VSS group validation. Group comparison, invalidation, and slash rules for members in `TaskErrorReported` are specified in [task_validation_and_slashing.md](./task_validation_and_slashing.md).
 
-Relay MUST reject the request unless all of the following conditions hold:
+For a single task that is not selected for group validation, successful creator validation of `TaskErrorReported` MUST abort the task with reason `TaskAbortErrorReported`.
 
-- the signature is valid;
-- the path `task_id_commitment` equals the signed body `task_id_commitment`;
-- the recovered signer address equals `node_address`;
-- the Task selected by `task_id_commitment` exists;
-- the recovered signer address equals the Task's selected Node address.
+## Protocol `error_message`
 
-Address comparisons MUST use Ethereum address identity. A valid report MUST be stored with the checksummed Node address.
+The protocol error report MUST carry a concrete, human-readable `error_message` that describes the deterministic TaskArgs failure (for example, that the selected model does not support `negative_prompt`). The message MUST be the Node-facing failure explanation for that `TaskInvalid` outcome. It MUST NOT be the full Worker traceback.
 
-Relay MUST NOT require a specific Task status and MUST NOT invoke a Task state transition service while processing this API.
+Relay MUST:
 
-## Storage and Idempotency
+- require `error_message` on `ReportTaskError`;
+- persist `error_message` on the task record with the protocol error report;
+- return `error_message` on creator-visible task status responses, including batch status;
+- keep `error_message` readable after the task reaches `TaskEndAborted` with `TaskAbortErrorReported`.
 
-Relay MUST store reports in `node_task_errors`. Each record MUST contain:
+The task error enum classifies the failure for protocol machinery. `error_message` is the creator-visible explanation. The enum MUST NOT replace `error_message`.
 
-- Relay record ID, creation time, and update time;
-- Node address;
-- Task ID Commitment;
-- complete Task arguments;
-- error type;
-- diagnostic message;
-- complete stack trace or no-traceback explanation;
-- selected worker GPU count;
-- selected worker GPU model name;
-- per-card VRAM total in MB;
-- worker executor mode (`tensor_parallel` or `device_map`);
-- Node capture time.
+Upper-layer services that expose task failure to end users (Bridge, Crynux AS, and equivalent creators) MUST forward Relay's protocol `error_message` to the caller. They MUST NOT replace it with only a generic abort-reason label when the protocol message is present.
 
-The pair `(node_address, task_id_commitment)` MUST be unique. A retry for an existing pair MUST return success without changing the existing record. This constraint limits one Node execution attempt for one Task ID Commitment to one stored report.
+Protocol `error_message` MUST NOT depend on [task_error_diagnostic.md](./task_error_diagnostic.md). Diagnostic storage MAY retain a separate message and full stack trace for operators.
 
-The table MUST provide exact-query indexes for Node address and Task ID Commitment and an index supporting `created_at DESC, id DESC` traversal.
+## Fee and Health Contrast
 
-## Admin Query API
+When a task ends with `TaskAbortErrorReported`, Relay MUST refund the full task fee and MUST NOT create task income for the selected Node. The refund reason is that this path rejects the task for a deterministic argument error and does not produce a successful paid GPU execution result. The Node is not paid for detecting an invalid task. Ledger rules are specified in [task_fee_charge_and_settlement.md](./task_fee_charge_and_settlement.md).
 
-Administrators MUST query reports through:
+When a task ends with execution-stage `TaskAbortTimeout` after the Node stayed silent, Relay MUST also refund the full task fee, and MUST apply the execution-timeout Node health penalty specified in [task_timeout.md](./task_timeout.md).
 
-`GET /v2/admin/node_task_errors`
+`TaskAbortCreatorValidationTimeout` on `TaskErrorReported` keeps the existing successful-task fee split compensation rule in [task_timeout.md](./task_timeout.md) and [task_fee_charge_and_settlement.md](./task_fee_charge_and_settlement.md). That payment compensates occupied Node time after the creator failed to complete validation. It MUST NOT mean Relay verified the error report as correct.
 
-The endpoint MUST use the existing Admin authentication middleware. It MUST accept:
+## Relevant Source Files
 
-- optional exact `node_address`;
-- optional exact `task_id_commitment`;
-- `page`;
-- `page_size`.
-
-The filters MAY be used independently, together, or omitted. Relay MUST use equality predicates and MUST NOT use pattern matching. Results MUST be ordered by `created_at DESC, id DESC`.
-
-`page` MUST default to `1`. `page_size` MUST default to `30` and MUST be limited to `100`. The response data MUST contain `total`, `page`, `page_size`, and `items`. Every item MUST include the complete Task arguments, stack trace content, GPU count, GPU model, per-card VRAM, and executor mode.
+| File | Description |
+|------|-------------|
+| `api/v1/inference_tasks/report_task_error.go` | Protocol `ReportTaskError` API |
+| `service/task_status.go` | `SetTaskStatusErrorReported` and abort settlement |
+| `service/validate_task.go` | Single-task and group validation, including `TaskErrorReported` members |

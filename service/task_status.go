@@ -301,6 +301,7 @@ func SetTaskStatusErrorReported(ctx context.Context, db *gorm.DB, originTask *mo
 		err = task.Update(ctx, tx, map[string]interface{}{
 			"status":           models.TaskErrorReported,
 			"task_error":       task.TaskError,
+			"error_message":    task.ErrorMessage,
 			"score_ready_time": sql.NullTime{Time: scoreReadyTime, Valid: true},
 			"deadline_at":      deadlineAt,
 		})
