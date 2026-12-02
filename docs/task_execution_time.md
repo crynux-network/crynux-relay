@@ -1,6 +1,6 @@
 # Task Execution Time Coefficients API
 
-This document specifies the public Relay APIs that return SD, video, and LLM execution-time coefficients. Coefficient production is specified only in [task_execution_parameters.md](./task_execution_parameters.md). These APIs MUST return the selected base coefficients. They MUST NOT receive workload values, MUST NOT return a combined `estimated_seconds`, and MUST NOT apply Timeout selection or `timeout_multiplier`.
+This document specifies the public Relay APIs that return SD, video, and LLM execution-time coefficients. Coefficient production and selection are specified in [task_execution_parameters.md](./task_execution_parameters.md). These APIs MUST return the selected base coefficients; they MUST NOT receive workload values, MUST NOT return a combined `estimated_seconds`, and MUST NOT apply `timeout_multiplier`.
 
 SDFT LoRA MUST NOT have an execution-time coefficient API.
 
@@ -25,11 +25,18 @@ All three endpoints MUST accept:
 | Parameter | Required | Rules |
 |-----------|----------|-------|
 | `model` | yes | Non-empty. Relay MUST apply `NormalizeModelName`. |
+| `revision` | no | Optional 40-character hexadecimal commit SHA for the base `model`, normalized to lowercase. A non-empty value that is not a 40-character hexadecimal commit SHA MUST return 400. |
 | `dtype` | yes | Relay MUST accept `float16`, `bfloat16`, and `float32` case-insensitively and MUST match calibration records against the lowercased value. Missing, empty, `auto`, and any other value MUST return 400. |
 | `quantization_config` | no | The complete `quantization_config` as one JSON value. Relay MUST compute `QuantizationConfigHash` as the SHA-256 of its canonical JSON. When absent or empty, Relay MUST hash the canonical JSON `null`. A value that is not valid JSON MUST return 400. |
 | `min_vram` | exclusive | Positive integer GB. |
 | `gpu_name` | exclusive with `gpu_vram` | Non-empty GPU name. |
 | `gpu_vram` | exclusive with `gpu_name` | Positive integer GB. |
+
+`GET /v2/models/sd/execution-time` and `GET /v2/models/video/execution-time` MUST also accept:
+
+| Parameter | Required | Rules |
+|-----------|----------|-------|
+| `components` | no | Optional JSON object matching TaskArgs `components`. Each entry MUST have a non-empty component key, non-empty `format`, and non-empty `repo` (normalized with `NormalizeModelName`), plus optional 40-character hexadecimal `revision` (normalized to lowercase) and optional `format_kwargs` object. Invalid JSON, a non-object JSON value, missing `format` or `repo`, or an invalid component `revision` MUST return 400. |
 
 A request MUST use exactly one selection mode:
 
@@ -39,6 +46,8 @@ A request MUST use exactly one selection mode:
 Relay MUST return 400 when:
 
 - `model` is missing or empty.
+- `revision` is non-empty and not a 40-character hexadecimal commit SHA.
+- `components` (on `sd` or `video`) is non-empty and not a valid component map, omits `format` or `repo`, or contains a non-empty `revision` that is not a 40-character hexadecimal commit SHA.
 - `dtype` is missing, empty, or not one of `float16`, `bfloat16`, or `float32` (case-insensitive).
 - both modes are present.
 - neither mode is present.
@@ -50,25 +59,19 @@ Relay MUST return 400 when:
 
 `gpu_name` MUST match stored calibration `GPUName` values, including letter case. Relay MUST apply the same whitespace normalization used for node-reported GPU names. After that normalization, the name MUST be compared exactly.
 
-## Parameter Selection
+## Model Files Resolution and Parameter Selection
 
-Relay MUST select coefficients from the in-memory execution-parameter cache specified in [task_execution_parameters.md](./task_execution_parameters.md). `min_vram` selection MUST match SD, video, and LLM task creation when `RequiredGPU` is empty. `gpu_name` and `gpu_vram` selection MUST match SD, video, and LLM task creation when `RequiredGPU` and `RequiredGPUVRAM` are set. Relay MUST NOT implement a second selection path and MUST NOT use Timeout selection.
+Relay MUST construct the required `ModelFileEntry` list from the base `model` (with `format = "diffusers"` for `sd` and `video`, and empty `format` for `llm`) plus any `components` entries, excluding LoRA. Relay MUST resolve `RequiredModelFilesHash` locally and MUST NOT make external HuggingFace HTTP requests:
 
-Relay MUST select only calibration records whose `dtype` equals the request `dtype` after lowercasing.
+1. An entry with a `revision` MUST use that exact commit.
+2. For each entry whose `revision` is omitted, Relay MUST select the commit revision held by online (`Available` or `Busy`) nodes using the same `SelectNetworkModelFileRevision` rule used at task creation.
+3. When every entry resolves through steps 1 and 2, Relay MUST compute `RequiredModelFilesHash` from those exact model file hashes.
+4. When one or more entries without a `revision` are not held by any online node, Relay MUST return the configured `initial` coefficients. Relay MUST NOT select a revision from the `model_files` catalog or from calibration records.
 
-### `min_vram` mode
+With the resolved `(TaskType, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)`, Relay MUST select coefficients from the in-memory execution-parameter cache using the unified readiness and hardware selection rules specified in [task_execution_parameters.md](./task_execution_parameters.md):
 
-Relay MUST build a lookup whose `MinVRAM` equals `min_vram` and whose `RequiredGPU` is empty.
-
-Relay MUST select sampled records with `GPUVram >= min_vram` and a matching model configuration. Relay MUST average the selected records with equal weight. Cumulative successful-sample counts MUST NOT be aggregation weights.
-
-When the model configuration has no sampled records, Relay MUST select the nearest `MinVRAM` interval records among the VRAM-filtered hardware records and MUST average equal-distance records with equal weight. If no candidate exists, Relay MUST use configured initial parameters.
-
-### `gpu_name` and `gpu_vram` mode
-
-Relay MUST build a lookup whose `RequiredGPU` equals the normalized `gpu_name` and whose `RequiredGPUVRAM` equals `gpu_vram`. `MinVRAM` MUST NOT filter hardware records on this path.
-
-Relay MUST first use sampled records whose GPU name equals `gpu_name` and whose VRAM equals `gpu_vram` and whose model configuration matches. When that GPU has no matching model-configuration samples, Relay MUST use other GPU names with the same VRAM and a matching model configuration. When no matching model-configuration sample exists, Relay MUST use the unknown-model nearest `MinVRAM` interval fallback among same-VRAM records, preferring the exact GPU name when that GPU has records. If no candidate exists, Relay MUST use configured initial parameters.
+- `min_vram` mode MUST use the minimum-VRAM selection rule (`min_vram`) and share the aggregate cache keyed by `(TaskType, VRAMDemand, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` with task creation.
+- `gpu_name` and `gpu_vram` mode MUST use the specific-GPU selection rule (`(gpu_name, gpu_vram)`).
 
 ## Response
 
@@ -100,7 +103,7 @@ Video:
 }
 ```
 
-`overhead_seconds` and `seconds_per_video_unit` MUST come from the selected video calibration records, or from `task_pricing.initial_video_overhead_seconds` and `task_pricing.initial_seconds_per_video_unit` when no record is selected.
+`overhead_seconds` and `seconds_per_video_unit` MUST come from the selected video calibration records, or from `task.pricing.calibration.initial_video_overhead_seconds` and `task.pricing.calibration.initial_seconds_per_video_unit` when no record is selected.
 
 LLM:
 

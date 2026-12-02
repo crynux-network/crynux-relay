@@ -293,6 +293,23 @@ func (task *InferenceTask) ExecutionModelFileHashList() ([]Hash32, error) {
 	return DecodeHashList(task.ExecutionModelFileHashes)
 }
 
+// CalibrationModelFilesHash returns the RequiredModelFilesHash of the task's
+// resolved execution model files when present, or its required model files at creation.
+func (task *InferenceTask) CalibrationModelFilesHash() (Hash32, error) {
+	if len(task.ExecutionModelFileHashes) > 0 {
+		hashes, err := task.ExecutionModelFileHashList()
+		if err != nil {
+			return Hash32{}, err
+		}
+		return RequiredModelFilesHash(hashes), nil
+	}
+	hashes, err := task.RequiredModelFileHashList()
+	if err != nil {
+		return Hash32{}, err
+	}
+	return RequiredModelFilesHash(hashes), nil
+}
+
 // RequestedModelCacheHash32 returns the requested model cache hash as a Hash32.
 func (task *InferenceTask) RequestedModelCacheHash32() (Hash32, error) {
 	return Hash32FromBytes(task.RequestedModelCacheHash)

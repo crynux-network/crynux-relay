@@ -23,7 +23,7 @@ SDFT LoRA MUST NOT accept creator `queue_timeout`. SDFT queue and lifecycle dead
 
 ## Configuration
 
-`task_pricing` MUST define two positive required values. Code MUST NOT supply fallback defaults.
+`task.timeout.default_queue_timeout_seconds` and `task.timeout.max_queue_timeout_seconds` MUST be positive required values. Code MUST NOT supply fallback defaults.
 
 | Key | Role |
 |---|---|

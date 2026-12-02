@@ -141,8 +141,8 @@ func UploadResult(c *gin.Context, in *ResultInputWithSignature) (*response.Respo
 			return nil, response.NewExceptionResponse(scoreErr)
 		}
 		maxUploadAudioDist := uint64(0)
-		if appConfig.Task.VideoUploadAudioDistanceThreshold != nil {
-			maxUploadAudioDist = *appConfig.Task.VideoUploadAudioDistanceThreshold
+		if appConfig.Task.Validation.VideoUploadAudioDistanceThreshold != nil {
+			maxUploadAudioDist = *appConfig.Task.Validation.VideoUploadAudioDistanceThreshold
 		}
 		if err := blockchain.VerifyUploadedVideoScore(
 			task.Score,

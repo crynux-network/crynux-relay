@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crynux_relay/config"
 	"crynux_relay/models"
 	"encoding/base64"
@@ -17,6 +18,7 @@ import (
 	"strings"
 
 	_ "golang.org/x/image/webp"
+	"gorm.io/gorm"
 )
 
 var ErrInvalidTaskArgs = errors.New("invalid task args")
@@ -34,7 +36,7 @@ const (
 )
 
 type TaskExecutionTimeQuery struct {
-	TaskType models.TaskType
+	TaskType  models.TaskType
 	ModelName string
 	DType     string
 	// QuantizationConfigHash is the hash of the complete quantization_config.
@@ -125,9 +127,11 @@ type videoPricingTaskConfig struct {
 }
 
 type videoPricingArgs struct {
-	Image      *string                 `json:"image"`
-	LastImage  *string                 `json:"last_image"`
-	Keyframes  []struct{ Image string `json:"image"` } `json:"keyframes"`
+	Image     *string `json:"image"`
+	LastImage *string `json:"last_image"`
+	Keyframes []struct {
+		Image string `json:"image"`
+	} `json:"keyframes"`
 	References []struct {
 		Type string `json:"type"`
 		Data string `json:"data"`
@@ -231,7 +235,7 @@ func computeLLMMaxNewTokens(taskArgs string) (uint64, error) {
 	if args.GenerationConfig != nil && args.GenerationConfig.MaxNewTokens != nil {
 		return *args.GenerationConfig.MaxNewTokens, nil
 	}
-	return config.GetConfig().TaskPricing.DefaultLLMMaxNewTokens, nil
+	return config.GetConfig().Task.Pricing.DefaultLLMMaxNewTokens, nil
 }
 
 func computeLLMWorkload(taskArgs string) (llmWorkload, error) {
@@ -373,7 +377,7 @@ func computeEstimatedNodeSeconds(task *models.InferenceTask, parameters executio
 }
 
 func computeTaskVRAMWeight(task *models.InferenceTask) float64 {
-	baseVRAM := config.GetConfig().TaskPricing.BaseVRAM
+	baseVRAM := config.GetConfig().Task.Pricing.BaseVRAM
 	var vramDemand uint64
 	if len(task.RequiredGPU) > 0 {
 		vramDemand = task.RequiredGPUVRAM
@@ -458,7 +462,11 @@ func ApplyTaskPricing(task *models.InferenceTask) error {
 	}
 	var parameters executionParameters
 	if task.TaskType == models.TaskTypeSD || task.TaskType == models.TaskTypeLLM || task.TaskType == models.TaskTypeVideo {
-		parameters = getTaskPricingParameters(task)
+		var err error
+		parameters, err = getTaskPricingParameters(task)
+		if err != nil {
+			return err
+		}
 	}
 	estimatedNodeSeconds, err := computeEstimatedNodeSeconds(task, parameters, false)
 	if err != nil {
@@ -491,33 +499,126 @@ func executionTimeLookupTask(query TaskExecutionTimeQuery) *models.InferenceTask
 	if query.GPUName != "" {
 		task.RequiredGPU = models.NormalizeGPUName(query.GPUName)
 		task.RequiredGPUVRAM = query.GPUVRAM
-		return task
+	} else {
+		task.MinVRAM = query.MinVRAM
 	}
-	task.MinVRAM = query.MinVRAM
 	return task
 }
 
-func GetSDExecutionTimeCoefficients(query TaskExecutionTimeQuery) SDExecutionTimeCoefficients {
+// resolveExecutionTimeModelFilesHash resolves the RequiredModelFilesHash of a
+// public execution-time query from its model entries without HuggingFace
+// requests. An entry without a revision uses the commit selected across online
+// nodes. found is false when some entry without a revision is not held by any
+// online node.
+func resolveExecutionTimeModelFilesHash(
+	ctx context.Context,
+	db *gorm.DB,
+	entries []models.ModelFileEntry,
+) (models.Hash32, bool, error) {
+	fixed := make([]models.Hash32, 0, len(entries))
+	seenSources := make(map[models.Hash32]struct{})
+	for _, entry := range entries {
+		entry = entry.Normalized()
+		if entry.Revision != "" {
+			hash, err := entry.ModelFileHash()
+			if err != nil {
+				return models.Hash32{}, false, err
+			}
+			fixed = append(fixed, hash)
+			continue
+		}
+		sourceHash, err := entry.ModelFileSourceHash()
+		if err != nil {
+			return models.Hash32{}, false, err
+		}
+		if _, seen := seenSources[sourceHash]; seen {
+			continue
+		}
+		seenSources[sourceHash] = struct{}{}
+		selected, found, err := SelectNetworkModelFileRevision(ctx, db, entry)
+		if err != nil {
+			return models.Hash32{}, false, err
+		}
+		if !found {
+			return models.Hash32{}, false, nil
+		}
+		hash, err := selected.ModelFileHash()
+		if err != nil {
+			return models.Hash32{}, false, err
+		}
+		fixed = append(fixed, hash)
+	}
+	return models.RequiredModelFilesHash(fixed), true, nil
+}
+
+func getExecutionTimeParameters(
+	ctx context.Context,
+	db *gorm.DB,
+	query TaskExecutionTimeQuery,
+	entries []models.ModelFileEntry,
+) (executionParameters, error) {
+	task := executionTimeLookupTask(query)
+	filesHash, found, err := resolveExecutionTimeModelFilesHash(ctx, db, entries)
+	if err != nil {
+		return executionParameters{}, err
+	}
+	if !found {
+		return initialExecutionParameters(), nil
+	}
+	return getTaskPricingParametersWithFilesHash(task, filesHash), nil
+}
+
+// GetSDExecutionTimeCoefficients returns the SD coefficients for the model
+// execution configuration identified by query and the required model entries.
+func GetSDExecutionTimeCoefficients(
+	ctx context.Context,
+	db *gorm.DB,
+	query TaskExecutionTimeQuery,
+	entries []models.ModelFileEntry,
+) (SDExecutionTimeCoefficients, error) {
 	query.TaskType = models.TaskTypeSD
-	parameters := getTaskPricingParameters(executionTimeLookupTask(query))
+	parameters, err := getExecutionTimeParameters(ctx, db, query, entries)
+	if err != nil {
+		return SDExecutionTimeCoefficients{}, err
+	}
 	return SDExecutionTimeCoefficients{
 		OverheadSeconds:       parameters.sdOverhead,
 		SecondsPerSDPixelStep: parameters.sdRate,
-	}
+	}, nil
 }
 
-func GetVideoExecutionTimeCoefficients(query TaskExecutionTimeQuery) VideoExecutionTimeCoefficients {
+// GetVideoExecutionTimeCoefficients returns the video coefficients for the model
+// execution configuration identified by query and the required model entries.
+func GetVideoExecutionTimeCoefficients(
+	ctx context.Context,
+	db *gorm.DB,
+	query TaskExecutionTimeQuery,
+	entries []models.ModelFileEntry,
+) (VideoExecutionTimeCoefficients, error) {
 	query.TaskType = models.TaskTypeVideo
-	parameters := getTaskPricingParameters(executionTimeLookupTask(query))
+	parameters, err := getExecutionTimeParameters(ctx, db, query, entries)
+	if err != nil {
+		return VideoExecutionTimeCoefficients{}, err
+	}
 	return VideoExecutionTimeCoefficients{
 		OverheadSeconds:     parameters.videoOverhead,
 		SecondsPerVideoUnit: parameters.videoRate,
-	}
+	}, nil
 }
 
-func GetLLMExecutionTimeCoefficients(query TaskExecutionTimeQuery) LLMExecutionTimeCoefficients {
+// GetLLMExecutionTimeCoefficients returns the LLM coefficients for the model
+// execution configuration identified by query and the required model entries.
+func GetLLMExecutionTimeCoefficients(
+	ctx context.Context,
+	db *gorm.DB,
+	query TaskExecutionTimeQuery,
+	entries []models.ModelFileEntry,
+) (LLMExecutionTimeCoefficients, error) {
 	query.TaskType = models.TaskTypeLLM
-	parameters := getTaskPricingParameters(executionTimeLookupTask(query))
+	parameters, err := getExecutionTimeParameters(ctx, db, query, entries)
+	if err != nil {
+		return LLMExecutionTimeCoefficients{}, err
+	}
 	return LLMExecutionTimeCoefficients{
 		ConstantSeconds:       parameters.llm.constantSeconds,
 		SecondsPerInputToken:  parameters.llm.secondsPerInputByte * llmInputBytesPerPublicToken,
@@ -525,5 +626,5 @@ func GetLLMExecutionTimeCoefficients(query TaskExecutionTimeQuery) LLMExecutionT
 		ModelSwitchSeconds:    parameters.llm.modelSwitchSeconds,
 		SecondsPerImage:       parameters.llm.secondsPerImage,
 		SecondsPerMegapixel:   parameters.llm.secondsPerMegapixel,
-	}
+	}, nil
 }

@@ -8,8 +8,8 @@ import (
 
 func filterNodesByNodeNamePolicy(ctx context.Context, nodes []models.Node) ([]models.Node, error) {
 	cfg := config.GetConfig()
-	minimumNodeNameNumber := cfg.Task.MinimumNodeNameNumber
-	nodeNameWhitelistEnabled := cfg.Task.NodeNameWhitelistEnabled
+	minimumNodeNameNumber := cfg.Task.Whitelist.MinimumNodeNameNumber
+	nodeNameWhitelistEnabled := cfg.Task.Whitelist.NodeNameWhitelistEnabled
 	if minimumNodeNameNumber == 0 && !nodeNameWhitelistEnabled {
 		return nodes, nil
 	}

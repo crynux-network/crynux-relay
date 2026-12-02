@@ -9,13 +9,15 @@ At task creation, Relay MUST determine `VRAMDemand`:
 1. If `RequiredGPU` is set, `VRAMDemand` MUST equal `RequiredGPUVRAM`.
 2. Otherwise, `VRAMDemand` MUST equal `MinVRAM`.
 
-For a task with `RequiredGPU`, Relay MUST select records for `(RequiredGPU, RequiredGPUVRAM)` and the frozen model execution configuration, including the task's concrete `dtype`, from the in-memory cache. Relay MUST NOT create or read a task-pricing aggregate key for this task. Dtype selection and unknown-model interval fallback MUST follow [task_execution_parameters.md](./task_execution_parameters.md).
+Parameter readiness and candidate selection MUST follow [task_execution_parameters.md](./task_execution_parameters.md), using the `RequiredModelFilesHash` computed from the task's `RequiredModelFileHashes`, which task creation resolves to exact commit revisions.
 
-For a task without `RequiredGPU`, Relay MUST use an in-memory aggregate key `(TaskType, VRAMDemand, ModelName, DType, QuantizationConfigHash)`. On first use, Relay MUST select sampled records with `GPUVram >= VRAMDemand` and the frozen model execution configuration, including the task's concrete `dtype`. When the model configuration has no records, Relay MUST select the nearest `MinVRAM` interval records. Relay MUST initialize aggregate coefficients as the simple arithmetic mean of selected records with equal weight. Cumulative successful-sample counts MUST NOT be aggregation weights. If no compatible sampled record exists, Relay MUST use configured initial parameters.
+For a task with `RequiredGPU`, Relay MUST select coefficients for the specific GPU `(RequiredGPU, RequiredGPUVRAM)` and exact model execution configuration directly from the in-memory cache. Relay MUST NOT create or read a task-pricing aggregate key for this task.
+
+For a task without `RequiredGPU`, Relay MUST use an in-memory aggregate key `(TaskType, VRAMDemand, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)`. On first use, Relay MUST compute the coefficients using the minimum-VRAM selection rule in [task_execution_parameters.md](./task_execution_parameters.md) for `min_vram = VRAMDemand`. Relay MUST cache the resulting coefficients under that key only when at least one ready record was selected. When no ready record exists, Relay MUST use the configured `initial` parameters without creating the aggregate key.
 
 An initialized aggregate-key read MUST have O(1) complexity. Task creation MUST NOT query the calibration database or inspect the current live-node candidate set.
 
-When an exact GPU parameter record changes, Relay MUST immediately recompute every initialized aggregate key of the same task type whose `VRAMDemand <= GPUVram`. Each recomputation MUST select all currently compatible sampled GPU records and calculate a new simple mean. Relay MUST NOT update only the key associated with the sample-producing task. Keys with `VRAMDemand > GPUVram` MUST remain unchanged.
+When an exact GPU parameter record changes, Relay MUST immediately recompute every initialized aggregate key of the exact matching `(TaskType, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` whose `VRAMDemand <= GPUVram` from the currently ready GPU records. Keys with `VRAMDemand > GPUVram` or with a different model configuration MUST remain unchanged.
 
 Relay MUST NOT persist aggregate keys. After restart, Relay MUST recreate each aggregate key on first use from the restored exact GPU parameter cache.
 
@@ -29,7 +31,7 @@ estimated_node_seconds =
     + SDUnits * seconds_per_sd_pixel_step
 ```
 
-`overhead_seconds` and `seconds_per_sd_pixel_step` MUST come from the selected or aggregated calibration records specified above. Task creation MUST NOT read a configured fixed SD overhead.
+`overhead_seconds` and `seconds_per_sd_pixel_step` MUST come from the selected or aggregated coefficients specified above. Task creation MUST NOT read a configured fixed SD overhead.
 
 For video, Relay MUST compute:
 
@@ -39,7 +41,7 @@ estimated_node_seconds =
     + VideoUnits * seconds_per_video_unit
 ```
 
-`video_overhead_seconds` and `seconds_per_video_unit` MUST come from the selected or aggregated video calibration records specified above, or from `task_pricing.initial_video_overhead_seconds` and `task_pricing.initial_seconds_per_video_unit` when no compatible sampled record exists.
+`video_overhead_seconds` and `seconds_per_video_unit` MUST come from the selected or aggregated coefficients specified above.
 
 For LLM, Relay MUST compute:
 
@@ -106,7 +108,7 @@ Relay MUST maintain one in-memory snapshot of the current queued-task priority r
 
 The snapshot MUST cover every `TaskQueued` task. It MUST NOT filter by task type. Soft-deleted rows MUST be excluded by the ordinary GORM soft-delete scope.
 
-Relay MUST refresh the snapshot on startup before the HTTP server begins listening. After startup, Relay MUST refresh the snapshot every `task_pricing.queued_task_priority_snapshot_interval_seconds` seconds. Every runtime configuration template MUST set that value to `300`. Configuration loading MUST fail when the value is missing or not greater than zero.
+Relay MUST refresh the snapshot on startup before the HTTP server begins listening. After startup, Relay MUST refresh the snapshot every `task.pricing.queued_task_priority_snapshot_interval_seconds` seconds. Every runtime configuration template MUST set that value to `300`. Configuration loading MUST fail when the value is missing or not greater than zero.
 
 Each refresh MUST:
 

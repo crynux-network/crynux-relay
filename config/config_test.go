@@ -80,47 +80,65 @@ stats:
 network_flops:
   gpu_flops_file: "config/gpu_flops.json"
 task:
-  passive_slash_mode: true
-  video_distance_mean_threshold: 10
-  video_distance_max_threshold: 20
-  video_audio_distance_threshold: 16
-  video_upload_audio_distance_threshold: 2
-  history_cleanup_batch_size: 2000
-  batch_create_max_items: 100
-  batch_status_max_items: 500
-  batch_validate_max_items: 100
-  batch_abort_max_items: 100
   result_max_uncompressed_bytes: 1073741824
-  timeout_query_batch_size: 100
-task_pricing:
-  initial_sd_overhead_seconds: 30
-  initial_seconds_per_sd_pixel_step: 0.00003814697265625
-  initial_video_overhead_seconds: 30
-  initial_seconds_per_video_unit: 0.000001
-  initial_llm_constant_seconds: 30
-  initial_llm_seconds_per_input_byte: 0.0001
-  initial_llm_seconds_per_output_token: 0.1
-  initial_llm_model_switch_seconds: 120
-  initial_llm_seconds_per_image: 10
-  initial_llm_seconds_per_megapixel: 5
-  calibration_alpha: 0.1
-  calibration_regularization: 0.000000001
-  calibration_max_positive_residual_multiple: 3
-  calibration_warmup_success_samples: 10
-  calibration_flush_interval_seconds: 3600
-  default_llm_max_new_tokens: 256
-  base_vram: 8
-  default_queue_timeout_seconds: 21600
-  max_queue_timeout_seconds: 259200
-  app_validation_timeout_seconds: 600
-  result_upload_timeout_seconds: 600
-  timeout_multiplier: 2
-  min_execution_timeout_seconds: 60
-  max_execution_timeout_seconds: 7200
-  queued_task_priority_snapshot_interval_seconds: 300
-task_matching:
-  batch_size: 100
-  tick_interval_seconds: 2
+  validation:
+    video_distance_mean_threshold: 10
+    video_distance_max_threshold: 20
+    video_audio_distance_threshold: 16
+    video_upload_audio_distance_threshold: 2
+    passive_slash_mode: true
+  history:
+    history_cleanup_batch_size: 2000
+  batch:
+    batch_create_max_items: 100
+    batch_status_max_items: 500
+    batch_validate_max_items: 100
+    batch_abort_max_items: 100
+  matching:
+    batch_size: 100
+    tick_interval_seconds: 2
+  schema:
+    stable_diffusion_inference: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/image-task.json"
+    gpt_inference: "https://raw.githubusercontent.com/crynux-network/gpt-task/main/schema/gpt-inference-task.json"
+    stable_diffusion_finetune_lora: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/stable-diffusion-finetune-lora-task.json"
+    video_inference: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/video-task.json"
+  pricing:
+    base_vram: 8
+    default_llm_max_new_tokens: 256
+    queued_task_priority_snapshot_interval_seconds: 300
+    calibration:
+      initial_sd_overhead_seconds: 30
+      initial_seconds_per_sd_pixel_step: 0.00003814697265625
+      initial_video_overhead_seconds: 30
+      initial_seconds_per_video_unit: 0.000001
+      initial_llm_constant_seconds: 30
+      initial_llm_seconds_per_input_byte: 0.0001
+      initial_llm_seconds_per_output_token: 0.1
+      initial_llm_model_switch_seconds: 120
+      initial_llm_seconds_per_image: 10
+      initial_llm_seconds_per_megapixel: 5
+      calibration_alpha: 0.1
+      calibration_regularization: 0.000000001
+      calibration_max_positive_residual_multiple: 3
+      calibration_warmup_success_samples: 10
+      calibration_flush_interval_seconds: 3600
+  timeout:
+    default_queue_timeout_seconds: 21600
+    max_queue_timeout_seconds: 259200
+    app_validation_timeout_seconds: 600
+    result_upload_timeout_seconds: 600
+    scan_batch_size: 100
+    execution:
+      timeout_multiplier: 2
+      sd:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
+      llm:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
+      video:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
 model_distribution:
   controller_interval_seconds: 60
   demand_window_seconds: 1800
@@ -168,10 +186,10 @@ func TestInitConfigHonorsPassiveSlashModeFalse(t *testing.T) {
 	if err := InitConfig(dir); err != nil {
 		t.Fatalf("failed to init config: %v", err)
 	}
-	if GetConfig().Task.PassiveSlashMode == nil {
+	if GetConfig().Task.Validation.PassiveSlashMode == nil {
 		t.Fatal("expected passive slash mode to be configured")
 	}
-	if *GetConfig().Task.PassiveSlashMode {
+	if *GetConfig().Task.Validation.PassiveSlashMode {
 		t.Fatal("expected passive slash mode false to be honored")
 	}
 }
@@ -198,13 +216,13 @@ func TestInitConfigRequiresInitialSDOverheadSeconds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read config: %v", err)
 	}
-	updated := strings.Replace(string(content), "  initial_sd_overhead_seconds: 30\n", "", 1)
+	updated := strings.Replace(string(content), "      initial_sd_overhead_seconds: 30\n", "", 1)
 	if updated == string(content) {
 		t.Fatal("expected to remove initial_sd_overhead_seconds from test config")
 	}
 	writeTestFile(t, configPath, updated)
 	if err := InitConfig(dir); err == nil {
-		t.Fatal("expected missing task_pricing.initial_sd_overhead_seconds to fail config initialization")
+		t.Fatal("expected missing task.pricing.calibration.initial_sd_overhead_seconds to fail config initialization")
 	}
 }
 
@@ -219,7 +237,7 @@ func TestInitConfigRequiresQueuedTaskPrioritySnapshotIntervalSeconds(t *testing.
 	if err != nil {
 		t.Fatalf("read config: %v", err)
 	}
-	updated := strings.Replace(string(content), "  queued_task_priority_snapshot_interval_seconds: 300\n", "", 1)
+	updated := strings.Replace(string(content), "    queued_task_priority_snapshot_interval_seconds: 300\n", "", 1)
 	if updated == string(content) {
 		t.Fatal("expected to remove queued_task_priority_snapshot_interval_seconds from test config")
 	}
@@ -242,8 +260,8 @@ func TestInitConfigRejectsZeroQueuedTaskPrioritySnapshotIntervalSeconds(t *testi
 	}
 	updated := strings.Replace(
 		string(content),
-		"  queued_task_priority_snapshot_interval_seconds: 300\n",
-		"  queued_task_priority_snapshot_interval_seconds: 0\n",
+		"    queued_task_priority_snapshot_interval_seconds: 300\n",
+		"    queued_task_priority_snapshot_interval_seconds: 0\n",
 		1,
 	)
 	if updated == string(content) {
@@ -264,10 +282,10 @@ func TestInitConfigLoadsQueuedTaskPrioritySnapshotIntervalSeconds(t *testing.T) 
 	if err := InitConfig(dir); err != nil {
 		t.Fatalf("failed to init config: %v", err)
 	}
-	if GetConfig().TaskPricing.QueuedTaskPrioritySnapshotIntervalSeconds != 300 {
+	if GetConfig().Task.Pricing.QueuedTaskPrioritySnapshotIntervalSeconds != 300 {
 		t.Fatalf(
 			"expected queued_task_priority_snapshot_interval_seconds 300, got %d",
-			GetConfig().TaskPricing.QueuedTaskPrioritySnapshotIntervalSeconds,
+			GetConfig().Task.Pricing.QueuedTaskPrioritySnapshotIntervalSeconds,
 		)
 	}
 }
@@ -310,47 +328,65 @@ stats:
 network_flops:
   gpu_flops_file: "config/gpu_flops.json"
 task:
-  passive_slash_mode: true
-  video_distance_mean_threshold: 10
-  video_distance_max_threshold: 20
-  video_audio_distance_threshold: 16
-  video_upload_audio_distance_threshold: 2
-  history_cleanup_batch_size: 2000
-  batch_create_max_items: 100
-  batch_status_max_items: 500
-  batch_validate_max_items: 100
-  batch_abort_max_items: 100
   result_max_uncompressed_bytes: 1073741824
-  timeout_query_batch_size: 100
-task_pricing:
-  initial_sd_overhead_seconds: 30
-  initial_seconds_per_sd_pixel_step: 0.00003814697265625
-  initial_video_overhead_seconds: 30
-  initial_seconds_per_video_unit: 0.000001
-  initial_llm_constant_seconds: 30
-  initial_llm_seconds_per_input_byte: 0.0001
-  initial_llm_seconds_per_output_token: 0.1
-  initial_llm_model_switch_seconds: 120
-  initial_llm_seconds_per_image: 10
-  initial_llm_seconds_per_megapixel: 5
-  calibration_alpha: 0.1
-  calibration_regularization: 0.000000001
-  calibration_max_positive_residual_multiple: 3
-  calibration_warmup_success_samples: 10
-  calibration_flush_interval_seconds: 3600
-  default_llm_max_new_tokens: 256
-  base_vram: 8
-  default_queue_timeout_seconds: 21600
-  max_queue_timeout_seconds: 259200
-  app_validation_timeout_seconds: 600
-  result_upload_timeout_seconds: 600
-  timeout_multiplier: 2
-  min_execution_timeout_seconds: 60
-  max_execution_timeout_seconds: 7200
-  queued_task_priority_snapshot_interval_seconds: 300
-task_matching:
-  batch_size: 100
-  tick_interval_seconds: 2
+  validation:
+    video_distance_mean_threshold: 10
+    video_distance_max_threshold: 20
+    video_audio_distance_threshold: 16
+    video_upload_audio_distance_threshold: 2
+    passive_slash_mode: true
+  history:
+    history_cleanup_batch_size: 2000
+  batch:
+    batch_create_max_items: 100
+    batch_status_max_items: 500
+    batch_validate_max_items: 100
+    batch_abort_max_items: 100
+  matching:
+    batch_size: 100
+    tick_interval_seconds: 2
+  schema:
+    stable_diffusion_inference: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/image-task.json"
+    gpt_inference: "https://raw.githubusercontent.com/crynux-network/gpt-task/main/schema/gpt-inference-task.json"
+    stable_diffusion_finetune_lora: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/stable-diffusion-finetune-lora-task.json"
+    video_inference: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/video-task.json"
+  pricing:
+    base_vram: 8
+    default_llm_max_new_tokens: 256
+    queued_task_priority_snapshot_interval_seconds: 300
+    calibration:
+      initial_sd_overhead_seconds: 30
+      initial_seconds_per_sd_pixel_step: 0.00003814697265625
+      initial_video_overhead_seconds: 30
+      initial_seconds_per_video_unit: 0.000001
+      initial_llm_constant_seconds: 30
+      initial_llm_seconds_per_input_byte: 0.0001
+      initial_llm_seconds_per_output_token: 0.1
+      initial_llm_model_switch_seconds: 120
+      initial_llm_seconds_per_image: 10
+      initial_llm_seconds_per_megapixel: 5
+      calibration_alpha: 0.1
+      calibration_regularization: 0.000000001
+      calibration_max_positive_residual_multiple: 3
+      calibration_warmup_success_samples: 10
+      calibration_flush_interval_seconds: 3600
+  timeout:
+    default_queue_timeout_seconds: 21600
+    max_queue_timeout_seconds: 259200
+    app_validation_timeout_seconds: 600
+    result_upload_timeout_seconds: 600
+    scan_batch_size: 100
+    execution:
+      timeout_multiplier: 2
+      sd:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
+      llm:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
+      video:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
 model_distribution:
   controller_interval_seconds: 60
   demand_window_seconds: 1800
@@ -518,47 +554,65 @@ mac:
 stats:
   init_start_time: "2026-01-01T00:00:00Z"
 task:
-  passive_slash_mode: true
-  video_distance_mean_threshold: 10
-  video_distance_max_threshold: 20
-  video_audio_distance_threshold: 16
-  video_upload_audio_distance_threshold: 2
-  history_cleanup_batch_size: 2000
-  batch_create_max_items: 100
-  batch_status_max_items: 500
-  batch_validate_max_items: 100
-  batch_abort_max_items: 100
   result_max_uncompressed_bytes: 1073741824
-  timeout_query_batch_size: 100
-task_pricing:
-  initial_sd_overhead_seconds: 30
-  initial_seconds_per_sd_pixel_step: 0.00003814697265625
-  initial_video_overhead_seconds: 30
-  initial_seconds_per_video_unit: 0.000001
-  initial_llm_constant_seconds: 30
-  initial_llm_seconds_per_input_byte: 0.0001
-  initial_llm_seconds_per_output_token: 0.1
-  initial_llm_model_switch_seconds: 120
-  initial_llm_seconds_per_image: 10
-  initial_llm_seconds_per_megapixel: 5
-  calibration_alpha: 0.1
-  calibration_regularization: 0.000000001
-  calibration_max_positive_residual_multiple: 3
-  calibration_warmup_success_samples: 10
-  calibration_flush_interval_seconds: 3600
-  default_llm_max_new_tokens: 256
-  base_vram: 8
-  default_queue_timeout_seconds: 21600
-  max_queue_timeout_seconds: 259200
-  app_validation_timeout_seconds: 600
-  result_upload_timeout_seconds: 600
-  timeout_multiplier: 2
-  min_execution_timeout_seconds: 60
-  max_execution_timeout_seconds: 7200
-  queued_task_priority_snapshot_interval_seconds: 300
-task_matching:
-  batch_size: 100
-  tick_interval_seconds: 2
+  validation:
+    video_distance_mean_threshold: 10
+    video_distance_max_threshold: 20
+    video_audio_distance_threshold: 16
+    video_upload_audio_distance_threshold: 2
+    passive_slash_mode: true
+  history:
+    history_cleanup_batch_size: 2000
+  batch:
+    batch_create_max_items: 100
+    batch_status_max_items: 500
+    batch_validate_max_items: 100
+    batch_abort_max_items: 100
+  matching:
+    batch_size: 100
+    tick_interval_seconds: 2
+  schema:
+    stable_diffusion_inference: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/image-task.json"
+    gpt_inference: "https://raw.githubusercontent.com/crynux-network/gpt-task/main/schema/gpt-inference-task.json"
+    stable_diffusion_finetune_lora: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/stable-diffusion-finetune-lora-task.json"
+    video_inference: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/video-task.json"
+  pricing:
+    base_vram: 8
+    default_llm_max_new_tokens: 256
+    queued_task_priority_snapshot_interval_seconds: 300
+    calibration:
+      initial_sd_overhead_seconds: 30
+      initial_seconds_per_sd_pixel_step: 0.00003814697265625
+      initial_video_overhead_seconds: 30
+      initial_seconds_per_video_unit: 0.000001
+      initial_llm_constant_seconds: 30
+      initial_llm_seconds_per_input_byte: 0.0001
+      initial_llm_seconds_per_output_token: 0.1
+      initial_llm_model_switch_seconds: 120
+      initial_llm_seconds_per_image: 10
+      initial_llm_seconds_per_megapixel: 5
+      calibration_alpha: 0.1
+      calibration_regularization: 0.000000001
+      calibration_max_positive_residual_multiple: 3
+      calibration_warmup_success_samples: 10
+      calibration_flush_interval_seconds: 3600
+  timeout:
+    default_queue_timeout_seconds: 21600
+    max_queue_timeout_seconds: 259200
+    app_validation_timeout_seconds: 600
+    result_upload_timeout_seconds: 600
+    scan_batch_size: 100
+    execution:
+      timeout_multiplier: 2
+      sd:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
+      llm:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
+      video:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
 model_distribution:
   controller_interval_seconds: 60
   demand_window_seconds: 1800
@@ -589,6 +643,107 @@ staking_score:
 	}
 }
 
+func writeConfigWithReplacedLine(t *testing.T, oldLines, newLines string) string {
+	t.Helper()
+	dir := writeConfigTestFiles(t, true, true)
+	configPath := filepath.Join(dir, "config.yml")
+	content, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	updated := strings.Replace(string(content), oldLines, newLines, 1)
+	if updated == string(content) {
+		t.Fatalf("expected to replace %q in test config", oldLines)
+	}
+	writeTestFile(t, configPath, updated)
+	return dir
+}
+
+func TestInitConfigLoadsTaskTimeoutExecutionBoundsPerType(t *testing.T) {
+	t.Cleanup(func() {
+		appConfig = nil
+	})
+
+	dir := writeConfigTestFiles(t, true, true)
+	if err := InitConfig(dir); err != nil {
+		t.Fatalf("failed to init config: %v", err)
+	}
+	execution := GetConfig().Task.Timeout.Execution
+	if execution.TimeoutMultiplier != 2 {
+		t.Fatalf("timeout_multiplier = %v, want 2", execution.TimeoutMultiplier)
+	}
+	if execution.Video.MinExecutionTimeoutSeconds != 60 || execution.Video.MaxExecutionTimeoutSeconds != 7200 {
+		t.Fatalf("video bounds = %+v, want 60..7200", execution.Video)
+	}
+}
+
+func TestInitConfigRequiresTaskTimeoutExecutionBoundsForEachType(t *testing.T) {
+	t.Cleanup(func() {
+		appConfig = nil
+	})
+
+	dir := writeConfigWithReplacedLine(
+		t,
+		"      llm:\n        min_execution_timeout_seconds: 60\n",
+		"      llm:\n        min_execution_timeout_seconds: 0\n",
+	)
+	if err := InitConfig(dir); err == nil {
+		t.Fatal("expected zero llm min_execution_timeout_seconds to fail config initialization")
+	}
+}
+
+func TestInitConfigRejectsTaskTimeoutMaxBelowMin(t *testing.T) {
+	t.Cleanup(func() {
+		appConfig = nil
+	})
+
+	dir := writeConfigWithReplacedLine(
+		t,
+		"      video:\n        min_execution_timeout_seconds: 60\n",
+		"      video:\n        min_execution_timeout_seconds: 8000\n",
+	)
+	if err := InitConfig(dir); err == nil {
+		t.Fatal("expected video max_execution_timeout_seconds below min to fail config initialization")
+	}
+}
+
+func TestInitConfigRejectsZeroTaskTimeoutMultiplier(t *testing.T) {
+	t.Cleanup(func() {
+		appConfig = nil
+	})
+
+	dir := writeConfigWithReplacedLine(t, "      timeout_multiplier: 2\n", "      timeout_multiplier: 0\n")
+	if err := InitConfig(dir); err == nil {
+		t.Fatal("expected zero timeout_multiplier to fail config initialization")
+	}
+}
+
+func TestInitConfigRejectsZeroTaskTimeoutScanBatchSize(t *testing.T) {
+	t.Cleanup(func() {
+		appConfig = nil
+	})
+
+	dir := writeConfigWithReplacedLine(t, "    scan_batch_size: 100\n", "    scan_batch_size: 0\n")
+	if err := InitConfig(dir); err == nil {
+		t.Fatal("expected zero scan_batch_size to fail config initialization")
+	}
+}
+
+func TestInitConfigRequiresTaskSchema(t *testing.T) {
+	t.Cleanup(func() {
+		appConfig = nil
+	})
+
+	dir := writeConfigWithReplacedLine(
+		t,
+		"    video_inference: \"https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/video-task.json\"\n",
+		"",
+	)
+	if err := InitConfig(dir); err == nil {
+		t.Fatal("expected missing task.schema.video_inference to fail config initialization")
+	}
+}
+
 func writeConfigTestFiles(t *testing.T, passiveSlashMode bool, includePassiveSlashMode bool) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -601,10 +756,11 @@ func writeConfigTestFiles(t *testing.T, passiveSlashMode bool, includePassiveSla
 	writeTestFile(t, jwtKeyFile, "jwt-secret")
 	writeTestFile(t, macKeyFile, "mac-secret")
 
-	taskConfig := "task:\n  history_cleanup_batch_size: 2000\n" + batchConfigTestYAML
+	passiveSlashModeLine := ""
 	if includePassiveSlashMode {
-		taskConfig = fmt.Sprintf("task:\n  passive_slash_mode: %t\n  history_cleanup_batch_size: 2000\n", passiveSlashMode) + batchConfigTestYAML
+		passiveSlashModeLine = fmt.Sprintf("    passive_slash_mode: %t\n", passiveSlashMode)
 	}
+	taskConfig := fmt.Sprintf(taskConfigTestYAML, passiveSlashModeLine)
 	content := fmt.Sprintf(`environment: debug
 blockchains:
   testnet:
@@ -627,35 +783,6 @@ stats:
   init_start_time: "2026-01-01T00:00:00Z"
 network_flops:
   gpu_flops_file: "config/gpu_flops.json"
-task_pricing:
-  initial_sd_overhead_seconds: 30
-  initial_seconds_per_sd_pixel_step: 0.00003814697265625
-  initial_video_overhead_seconds: 30
-  initial_seconds_per_video_unit: 0.000001
-  initial_llm_constant_seconds: 30
-  initial_llm_seconds_per_input_byte: 0.0001
-  initial_llm_seconds_per_output_token: 0.1
-  initial_llm_model_switch_seconds: 120
-  initial_llm_seconds_per_image: 10
-  initial_llm_seconds_per_megapixel: 5
-  calibration_alpha: 0.1
-  calibration_regularization: 0.000000001
-  calibration_max_positive_residual_multiple: 3
-  calibration_warmup_success_samples: 10
-  calibration_flush_interval_seconds: 3600
-  default_llm_max_new_tokens: 256
-  base_vram: 8
-  default_queue_timeout_seconds: 21600
-  max_queue_timeout_seconds: 259200
-  app_validation_timeout_seconds: 600
-  result_upload_timeout_seconds: 600
-  timeout_multiplier: 2
-  min_execution_timeout_seconds: 60
-  max_execution_timeout_seconds: 7200
-  queued_task_priority_snapshot_interval_seconds: 300
-task_matching:
-  batch_size: 100
-  tick_interval_seconds: 2
 model_distribution:
   controller_interval_seconds: 60
   demand_window_seconds: 1800
@@ -683,16 +810,66 @@ staking_score:
 	return dir
 }
 
-const batchConfigTestYAML = "  video_distance_mean_threshold: 10\n" +
-	"  video_distance_max_threshold: 20\n" +
-	"  video_audio_distance_threshold: 16\n" +
-	"  video_upload_audio_distance_threshold: 2\n" +
-	"  batch_create_max_items: 100\n" +
-	"  batch_status_max_items: 500\n" +
-	"  batch_validate_max_items: 100\n" +
-	"  batch_abort_max_items: 100\n" +
+const taskConfigTestYAML = "task:\n" +
 	"  result_max_uncompressed_bytes: 1073741824\n" +
-	"  timeout_query_batch_size: 100\n"
+	"  validation:\n" +
+	"%s" +
+	"    video_distance_mean_threshold: 10\n" +
+	"    video_distance_max_threshold: 20\n" +
+	"    video_audio_distance_threshold: 16\n" +
+	"    video_upload_audio_distance_threshold: 2\n" +
+	"  history:\n" +
+	"    history_cleanup_batch_size: 2000\n" +
+	"  batch:\n" +
+	"    batch_create_max_items: 100\n" +
+	"    batch_status_max_items: 500\n" +
+	"    batch_validate_max_items: 100\n" +
+	"    batch_abort_max_items: 100\n" +
+	"  matching:\n" +
+	"    batch_size: 100\n" +
+	"    tick_interval_seconds: 2\n" +
+	"  schema:\n" +
+	"    stable_diffusion_inference: \"https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/image-task.json\"\n" +
+	"    gpt_inference: \"https://raw.githubusercontent.com/crynux-network/gpt-task/main/schema/gpt-inference-task.json\"\n" +
+	"    stable_diffusion_finetune_lora: \"https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/stable-diffusion-finetune-lora-task.json\"\n" +
+	"    video_inference: \"https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/video-task.json\"\n" +
+	"  pricing:\n" +
+	"    base_vram: 8\n" +
+	"    default_llm_max_new_tokens: 256\n" +
+	"    queued_task_priority_snapshot_interval_seconds: 300\n" +
+	"    calibration:\n" +
+	"      initial_sd_overhead_seconds: 30\n" +
+	"      initial_seconds_per_sd_pixel_step: 0.00003814697265625\n" +
+	"      initial_video_overhead_seconds: 30\n" +
+	"      initial_seconds_per_video_unit: 0.000001\n" +
+	"      initial_llm_constant_seconds: 30\n" +
+	"      initial_llm_seconds_per_input_byte: 0.0001\n" +
+	"      initial_llm_seconds_per_output_token: 0.1\n" +
+	"      initial_llm_model_switch_seconds: 120\n" +
+	"      initial_llm_seconds_per_image: 10\n" +
+	"      initial_llm_seconds_per_megapixel: 5\n" +
+	"      calibration_alpha: 0.1\n" +
+	"      calibration_regularization: 0.000000001\n" +
+	"      calibration_max_positive_residual_multiple: 3\n" +
+	"      calibration_warmup_success_samples: 10\n" +
+	"      calibration_flush_interval_seconds: 3600\n" +
+	"  timeout:\n" +
+	"    default_queue_timeout_seconds: 21600\n" +
+	"    max_queue_timeout_seconds: 259200\n" +
+	"    app_validation_timeout_seconds: 600\n" +
+	"    result_upload_timeout_seconds: 600\n" +
+	"    scan_batch_size: 100\n" +
+	"    execution:\n" +
+	"      timeout_multiplier: 2\n" +
+	"      sd:\n" +
+	"        min_execution_timeout_seconds: 60\n" +
+	"        max_execution_timeout_seconds: 7200\n" +
+	"      llm:\n" +
+	"        min_execution_timeout_seconds: 60\n" +
+	"        max_execution_timeout_seconds: 7200\n" +
+	"      video:\n" +
+	"        min_execution_timeout_seconds: 60\n" +
+	"        max_execution_timeout_seconds: 7200\n"
 
 func writeTestFile(t *testing.T, path string, content string) {
 	t.Helper()

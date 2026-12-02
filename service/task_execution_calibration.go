@@ -6,6 +6,7 @@ import (
 	"crynux_relay/metrics"
 	"crynux_relay/models"
 	"errors"
+	"fmt"
 	"math"
 	"sync"
 	"time"
@@ -17,23 +18,58 @@ import (
 )
 
 type gpuCalibrationKey struct {
-	taskType       models.TaskType
-	name           string
-	vram           uint64
-	modelName      string
-	dtype string
+	taskType  models.TaskType
+	name      string
+	vram      uint64
+	modelName string
+	dtype     string
 	// requiredModelFilesHash and quantizationConfigHash identify the exact
 	// model files and the quantization configuration of the calibrated execution.
 	requiredModelFilesHash models.Hash32
 	quantizationConfigHash models.Hash32
 }
 
-type taskPricingKey struct {
+// modelCalibrationKey identifies the exact model execution configuration that
+// groups the calibration records of every GPU.
+type modelCalibrationKey struct {
 	taskType               models.TaskType
-	vramDemand             uint64
 	modelName              string
-	dtype                   string
+	dtype                  string
+	requiredModelFilesHash models.Hash32
 	quantizationConfigHash models.Hash32
+}
+
+type gpuHardwareKey struct {
+	name string
+	vram uint64
+}
+
+func (key gpuCalibrationKey) modelKey() modelCalibrationKey {
+	return modelCalibrationKey{
+		taskType:               key.taskType,
+		modelName:              key.modelName,
+		dtype:                  key.dtype,
+		requiredModelFilesHash: key.requiredModelFilesHash,
+		quantizationConfigHash: key.quantizationConfigHash,
+	}
+}
+
+func (key gpuCalibrationKey) hardwareKey() gpuHardwareKey {
+	return gpuHardwareKey{name: key.name, vram: key.vram}
+}
+
+// modelCalibrationGroup holds the calibration records of one model execution
+// configuration. readyCount and maxReadyGPUVram summarize its ready records so
+// a min_vram lookup without a usable ready record returns without iterating.
+type modelCalibrationGroup struct {
+	byGPU           map[gpuHardwareKey]*cachedGPUCalibration
+	readyCount      int
+	maxReadyGPUVram uint64
+}
+
+type taskPricingKey struct {
+	model      modelCalibrationKey
+	vramDemand uint64
 }
 
 type executionParameters struct {
@@ -94,7 +130,7 @@ type executionGPUSnapshot struct {
 
 type taskPricingStore struct {
 	mu         sync.RWMutex
-	records    map[gpuCalibrationKey]*cachedGPUCalibration
+	records    map[modelCalibrationKey]*modelCalibrationGroup
 	aggregates map[taskPricingKey]executionParameters
 	snapshots  map[string]executionGPUSnapshot
 	version    uint64
@@ -103,7 +139,7 @@ type taskPricingStore struct {
 var globalTaskPricing taskPricingStore
 
 func initialExecutionParameters() executionParameters {
-	cfg := config.GetConfig().TaskPricing
+	cfg := config.GetConfig().Task.Pricing.Calibration
 	return executionParameters{
 		sdOverhead:    cfg.InitialSDOverheadSeconds,
 		sdRate:        cfg.InitialSecondsPerSDPixelStep,
@@ -127,7 +163,7 @@ func InitTaskPricing(ctx context.Context, db *gorm.DB) error {
 	}
 	globalTaskPricing.mu.Lock()
 	defer globalTaskPricing.mu.Unlock()
-	globalTaskPricing.records = make(map[gpuCalibrationKey]*cachedGPUCalibration, len(records))
+	globalTaskPricing.records = make(map[modelCalibrationKey]*modelCalibrationGroup)
 	globalTaskPricing.aggregates = make(map[taskPricingKey]executionParameters)
 	globalTaskPricing.snapshots = make(map[string]executionGPUSnapshot)
 	globalTaskPricing.version = 0
@@ -149,10 +185,63 @@ func InitTaskPricing(ctx context.Context, db *gorm.DB) error {
 			globalTaskPricing.version++
 			cached.dirtyVersion = globalTaskPricing.version
 		}
-		globalTaskPricing.records[keyFromRecord(record)] = cached
+		putCalibrationLocked(keyFromRecord(record), cached)
 	}
 	publishTaskPricingMetricsLocked()
 	return nil
+}
+
+// putCalibrationLocked stores the calibration record of key, replacing any
+// record of the same key, and refreshes the ready summary of its model group.
+func putCalibrationLocked(key gpuCalibrationKey, cached *cachedGPUCalibration) {
+	modelKey := key.modelKey()
+	group, ok := globalTaskPricing.records[modelKey]
+	if !ok {
+		group = &modelCalibrationGroup{byGPU: make(map[gpuHardwareKey]*cachedGPUCalibration)}
+		globalTaskPricing.records[modelKey] = group
+	}
+	group.byGPU[key.hardwareKey()] = cached
+	refreshGroupReadySummaryLocked(group, key.taskType)
+}
+
+func lookupCalibrationLocked(key gpuCalibrationKey) (*cachedGPUCalibration, bool) {
+	group, ok := globalTaskPricing.records[key.modelKey()]
+	if !ok {
+		return nil, false
+	}
+	cached, ok := group.byGPU[key.hardwareKey()]
+	return cached, ok
+}
+
+// refreshGroupReadySummaryLocked recomputes the ready summary from the records
+// of one model group. It iterates only that group.
+func refreshGroupReadySummaryLocked(group *modelCalibrationGroup, taskType models.TaskType) {
+	group.readyCount = 0
+	group.maxReadyGPUVram = 0
+	for hardware, cached := range group.byGPU {
+		if !calibrationReady(&cached.record, taskType) {
+			continue
+		}
+		group.readyCount++
+		group.maxReadyGPUVram = max(group.maxReadyGPUVram, hardware.vram)
+	}
+}
+
+// forEachCalibrationLocked visits every calibration record.
+func forEachCalibrationLocked(visit func(key gpuCalibrationKey, cached *cachedGPUCalibration)) {
+	for modelKey, group := range globalTaskPricing.records {
+		for hardware, cached := range group.byGPU {
+			visit(gpuCalibrationKey{
+				taskType:               modelKey.taskType,
+				name:                   hardware.name,
+				vram:                   hardware.vram,
+				modelName:              modelKey.modelName,
+				dtype:                  modelKey.dtype,
+				requiredModelFilesHash: modelKey.requiredModelFilesHash,
+				quantizationConfigHash: modelKey.quantizationConfigHash,
+			}, cached)
+		}
+	}
 }
 
 func keyFromRecord(record models.GPUExecutionCalibration) gpuCalibrationKey {
@@ -243,92 +332,44 @@ func resetLLMCalibration(record *models.GPUExecutionCalibration) {
 	record.LLMSuccessSamples = 0
 }
 
-func calibrationHasSamples(record *models.GPUExecutionCalibration, taskType models.TaskType) bool {
-	if taskType == models.TaskTypeSD {
-		return record.SDSuccessSamples > 0
+func taskModelCalibrationKey(task *models.InferenceTask, requiredFilesHash models.Hash32) modelCalibrationKey {
+	return modelCalibrationKey{
+		taskType:               task.TaskType,
+		modelName:              task.ModelName,
+		dtype:                  task.DType,
+		requiredModelFilesHash: requiredFilesHash,
+		quantizationConfigHash: hash32FromColumn(task.QuantizationConfigHash),
 	}
-	if taskType == models.TaskTypeVideo {
-		return record.VideoSuccessSamples > 0
-	}
-	return record.LLMSuccessSamples > 0
 }
 
-func recordMatchesTaskConfig(record *models.GPUExecutionCalibration, task *models.InferenceTask) bool {
-	return record.TaskType == task.TaskType && record.ModelName == task.ModelName &&
-		hash32FromColumn(record.QuantizationConfigHash) == hash32FromColumn(task.QuantizationConfigHash) &&
-		record.DType == task.DType
+// exactReadyCalibrationLocked returns the ready record of one GPU for the exact
+// model configuration.
+func exactReadyCalibrationLocked(modelKey modelCalibrationKey, hardware gpuHardwareKey) (*cachedGPUCalibration, bool) {
+	group, ok := globalTaskPricing.records[modelKey]
+	if !ok {
+		return nil, false
+	}
+	cached, ok := group.byGPU[hardware]
+	if !ok || !calibrationReady(&cached.record, modelKey.taskType) {
+		return nil, false
+	}
+	return cached, true
 }
 
-func vramIntervalDistance(record *models.GPUExecutionCalibration, minVRAM uint64) uint64 {
-	if minVRAM < record.MinVRAMRequirement {
-		return record.MinVRAMRequirement - minVRAM
+// minVRAMReadyCalibrationsLocked returns the ready records of the exact model
+// configuration with GPUVram >= minVRAM. It iterates only that model group.
+func minVRAMReadyCalibrationsLocked(modelKey modelCalibrationKey, minVRAM uint64) []*cachedGPUCalibration {
+	group, ok := globalTaskPricing.records[modelKey]
+	if !ok || group.readyCount == 0 || group.maxReadyGPUVram < minVRAM {
+		return nil
 	}
-	if minVRAM > record.MaxVRAMRequirement {
-		return minVRAM - record.MaxVRAMRequirement
-	}
-	return 0
-}
-
-func candidateCalibrationsLocked(task *models.InferenceTask, gpuName string, gpuVram uint64, sampledOnly bool) []*cachedGPUCalibration {
-	hardware := make([]*cachedGPUCalibration, 0)
-	exactGPU := make([]*cachedGPUCalibration, 0)
-	for key, cached := range globalTaskPricing.records {
-		if key.taskType != task.TaskType || (sampledOnly && !calibrationHasSamples(&cached.record, task.TaskType)) {
-			continue
-		}
-		if gpuName == "" {
-			if key.vram < task.MinVRAM {
-				continue
-			}
-		} else if key.vram != gpuVram {
-			continue
-		}
-		hardware = append(hardware, cached)
-		if key.name == gpuName {
-			exactGPU = append(exactGPU, cached)
+	candidates := make([]*cachedGPUCalibration, 0, group.readyCount)
+	for hardware, cached := range group.byGPU {
+		if hardware.vram >= minVRAM && calibrationReady(&cached.record, modelKey.taskType) {
+			candidates = append(candidates, cached)
 		}
 	}
-	matching := make([]*cachedGPUCalibration, 0)
-	matchingExact := make([]*cachedGPUCalibration, 0)
-	for _, cached := range hardware {
-		if recordMatchesTaskConfig(&cached.record, task) {
-			matching = append(matching, cached)
-			if cached.record.GPUName == gpuName {
-				matchingExact = append(matchingExact, cached)
-			}
-		}
-	}
-	if gpuName != "" && len(matchingExact) > 0 {
-		exactReady := true
-		for _, cached := range matchingExact {
-			if !calibrationReady(&cached.record, task.TaskType) {
-				exactReady = false
-				break
-			}
-		}
-		if sampledOnly || exactReady {
-			return matchingExact
-		}
-	}
-	if len(matching) > 0 {
-		return matching
-	}
-	if len(exactGPU) > 0 {
-		hardware = exactGPU
-	}
-	nearest := make([]*cachedGPUCalibration, 0)
-	minDistance := ^uint64(0)
-	for _, cached := range hardware {
-		distance := vramIntervalDistance(&cached.record, task.MinVRAM)
-		if distance < minDistance {
-			minDistance = distance
-			nearest = nearest[:0]
-		}
-		if distance == minDistance {
-			nearest = append(nearest, cached)
-		}
-	}
-	return nearest
+	return candidates
 }
 
 func meanParameters(records []*cachedGPUCalibration, taskType models.TaskType) executionParameters {
@@ -395,34 +436,51 @@ func createExactCalibrationLocked(key gpuCalibrationKey) *cachedGPUCalibration {
 		LLMSecondsPerMegapixel:   initial.llm.secondsPerMegapixel,
 		LLMFormulaVersion:        llmFormulaVersion,
 	}}
-	globalTaskPricing.records[key] = cached
+	putCalibrationLocked(key, cached)
 	return cached
 }
 
 func exactCalibrationLocked(key gpuCalibrationKey) *cachedGPUCalibration {
-	if cached, ok := globalTaskPricing.records[key]; ok {
+	if cached, ok := lookupCalibrationLocked(key); ok {
 		return cached
 	}
 	return createExactCalibrationLocked(key)
 }
 
-func getTaskPricingParameters(task *models.InferenceTask) executionParameters {
+func getTaskPricingParameters(task *models.InferenceTask) (executionParameters, error) {
+	requiredFilesHash, err := task.CalibrationModelFilesHash()
+	if err != nil {
+		return executionParameters{}, err
+	}
+	return getTaskPricingParametersWithFilesHash(task, requiredFilesHash), nil
+}
+
+// getTaskPricingParametersWithFilesHash uses the exact GPU record for a task
+// with RequiredGPU and the min_vram aggregate otherwise. A min_vram aggregate is
+// cached only when ready records exist, so configured initial parameters never
+// create aggregate cache entries or metric series.
+func getTaskPricingParametersWithFilesHash(task *models.InferenceTask, requiredFilesHash models.Hash32) executionParameters {
+	modelKey := taskModelCalibrationKey(task, requiredFilesHash)
+	if task.RequiredGPU != "" {
+		globalTaskPricing.mu.RLock()
+		defer globalTaskPricing.mu.RUnlock()
+		cached, ok := exactReadyCalibrationLocked(modelKey, gpuHardwareKey{name: task.RequiredGPU, vram: task.RequiredGPUVRAM})
+		if !ok {
+			return initialExecutionParameters()
+		}
+		return parametersFromRecord(&cached.record)
+	}
 	globalTaskPricing.mu.Lock()
 	defer globalTaskPricing.mu.Unlock()
-	var parameters executionParameters
-	if task.RequiredGPU != "" {
-		parameters = meanParameters(candidateCalibrationsLocked(task, task.RequiredGPU, task.RequiredGPUVRAM, true), task.TaskType)
-		return parameters
-	}
-	key := taskPricingKey{
-		taskType: task.TaskType, vramDemand: task.MinVRAM, modelName: task.ModelName,
-		dtype:                  task.DType,
-		quantizationConfigHash: hash32FromColumn(task.QuantizationConfigHash),
-	}
+	key := taskPricingKey{model: modelKey, vramDemand: task.MinVRAM}
 	if parameters, ok := globalTaskPricing.aggregates[key]; ok {
 		return parameters
 	}
-	parameters = meanParameters(candidateCalibrationsLocked(task, "", 0, true), task.TaskType)
+	candidates := minVRAMReadyCalibrationsLocked(modelKey, task.MinVRAM)
+	if len(candidates) == 0 {
+		return initialExecutionParameters()
+	}
+	parameters := meanParameters(candidates, task.TaskType)
 	globalTaskPricing.aggregates[key] = parameters
 	publishTaskPricingMetricsLocked()
 	return parameters
@@ -473,15 +531,25 @@ func markDirtyLocked(cached *cachedGPUCalibration) {
 	cached.dirtyVersion = globalTaskPricing.version
 }
 
-func recomputeAggregatesLocked(taskType models.TaskType, changedGPUVram uint64) {
+// commitCalibrationLocked stores the updated record of key, marks it dirty,
+// refreshes the ready summary of its model group when readiness changed, and
+// recomputes the affected min_vram aggregates.
+func commitCalibrationLocked(key gpuCalibrationKey, cached *cachedGPUCalibration, next models.GPUExecutionCalibration) {
+	wasReady := calibrationReady(&cached.record, key.taskType)
+	cached.record = next
+	markDirtyLocked(cached)
+	if calibrationReady(&cached.record, key.taskType) != wasReady {
+		refreshGroupReadySummaryLocked(globalTaskPricing.records[key.modelKey()], key.taskType)
+	}
+	recomputeAggregatesLocked(key)
+}
+
+func recomputeAggregatesLocked(changed gpuCalibrationKey) {
+	changedModel := changed.modelKey()
 	for key := range globalTaskPricing.aggregates {
-		if key.taskType == taskType && key.vramDemand <= changedGPUVram {
-			task := &models.InferenceTask{
-				TaskType: key.taskType, MinVRAM: key.vramDemand, ModelName: key.modelName,
-				DType:                  key.dtype,
-				QuantizationConfigHash: key.quantizationConfigHash.Bytes(),
-			}
-			globalTaskPricing.aggregates[key] = meanParameters(candidateCalibrationsLocked(task, "", 0, true), taskType)
+		if key.model == changedModel && key.vramDemand <= changed.vram {
+			candidates := minVRAMReadyCalibrationsLocked(key.model, key.vramDemand)
+			globalTaskPricing.aggregates[key] = meanParameters(candidates, key.model.taskType)
 		}
 	}
 }
@@ -528,9 +596,7 @@ func calibrateValidated2DTask(
 		return err
 	}
 	updateVRAMRequirement(&next, task.MinVRAM)
-	cached.record = next
-	markDirtyLocked(cached)
-	recomputeAggregatesLocked(expectedType, snapshot.GPUVram)
+	commitCalibrationLocked(key, cached, next)
 	publishTaskPricingMetricsLocked()
 	return nil
 }
@@ -546,7 +612,7 @@ func apply2DFitSample(
 	x := [2]float64{1, units}
 	prediction := currentOverhead + x[1]*currentRate
 	if prediction > 0 {
-		maxActual := prediction * (1 + config.GetConfig().TaskPricing.CalibrationMaxPositiveResidualMultiple)
+		maxActual := prediction * (1 + config.GetConfig().Task.Pricing.Calibration.CalibrationMaxPositiveResidualMultiple)
 		if actual > maxActual {
 			actual = maxActual
 		}
@@ -556,7 +622,7 @@ func apply2DFitSample(
 	matrix.SetSym(0, 1, *xtx01)
 	matrix.SetSym(1, 1, *xtx11)
 	yValues := [2]float64{*xty0, *xty1}
-	accumulateWeightedSample(matrix, yValues[:], x[:], actual, config.GetConfig().TaskPricing.CalibrationAlpha)
+	accumulateWeightedSample(matrix, yValues[:], x[:], actual, config.GetConfig().Task.Pricing.Calibration.CalibrationAlpha)
 	*xtx00, *xtx01, *xtx11 = matrix.At(0, 0), matrix.At(0, 1), matrix.At(1, 1)
 	*xty0, *xty1 = yValues[0], yValues[1]
 	*samples++
@@ -565,7 +631,7 @@ func apply2DFitSample(
 		matrix,
 		yValues[:],
 		[]float64{priorOverhead, priorRate},
-		config.GetConfig().TaskPricing.CalibrationRegularization,
+		config.GetConfig().Task.Pricing.Calibration.CalibrationRegularization,
 	)
 	if err != nil {
 		return err
@@ -654,7 +720,7 @@ func fitLLMParameters(record *models.GPUExecutionCalibration) error {
 		llmXTX(record),
 		yValues,
 		initial[:],
-		config.GetConfig().TaskPricing.CalibrationRegularization,
+		config.GetConfig().Task.Pricing.Calibration.CalibrationRegularization,
 	)
 	if err != nil {
 		return err
@@ -709,7 +775,7 @@ func CalibrateUploadedLLMTask(task *models.InferenceTask, completionTokens uint6
 		prediction += x[i] * parameterValues[i]
 	}
 	if prediction > 0 {
-		maxActual := prediction * (1 + config.GetConfig().TaskPricing.CalibrationMaxPositiveResidualMultiple)
+		maxActual := prediction * (1 + config.GetConfig().Task.Pricing.Calibration.CalibrationMaxPositiveResidualMultiple)
 		if actual > maxActual {
 			actual = maxActual
 		}
@@ -720,16 +786,14 @@ func CalibrateUploadedLLMTask(task *models.InferenceTask, completionTokens uint6
 		next.LLMXTY0, next.LLMXTY1, next.LLMXTY2,
 		next.LLMXTY3, next.LLMXTY4, next.LLMXTY5,
 	}
-	accumulateWeightedSample(matrix, yValues[:], x[:], actual, config.GetConfig().TaskPricing.CalibrationAlpha)
+	accumulateWeightedSample(matrix, yValues[:], x[:], actual, config.GetConfig().Task.Pricing.Calibration.CalibrationAlpha)
 	setLLMFitState(&next, matrix, yValues)
 	next.LLMSuccessSamples++
 	updateVRAMRequirement(&next, task.MinVRAM)
 	if err := fitLLMParameters(&next); err != nil {
 		return err
 	}
-	cached.record = next
-	markDirtyLocked(cached)
-	recomputeAggregatesLocked(models.TaskTypeLLM, snapshot.GPUVram)
+	commitCalibrationLocked(key, cached, next)
 	publishTaskPricingMetricsLocked()
 	return nil
 }
@@ -748,7 +812,7 @@ func setLLMFitState(record *models.GPUExecutionCalibration, matrix *mat.SymDense
 }
 
 func calibrationReady(record *models.GPUExecutionCalibration, taskType models.TaskType) bool {
-	warmup := config.GetConfig().TaskPricing.CalibrationWarmupSuccessSamples
+	warmup := config.GetConfig().Task.Pricing.Calibration.CalibrationWarmupSuccessSamples
 	if taskType == models.TaskTypeSD {
 		return record.SDSuccessSamples >= warmup && record.SDFormulaVersion == sdFormulaVersion
 	}
@@ -774,11 +838,11 @@ type ExecutionTimeoutDescription struct {
 	ColdStart                  bool
 	ModelName                  string
 	DType                      string
+	RequiredModelFilesHash     string
 	QuantizationConfigHash     string
 	SelectedDType              string
 	MinVRAMRequirement         uint64
 	MaxVRAMRequirement         uint64
-	FallbackUsed               bool
 	PredictedExecutionSeconds  float64
 	TimeoutMultiplier          float64
 	MinExecutionTimeoutSeconds uint64
@@ -794,68 +858,83 @@ type ExecutionTimeoutDescription struct {
 }
 
 // DescribeExecutionTimeout returns the cold-start flag, prediction, clamp inputs,
-// and computed timeout for normal SD/LLM tasks. Non-relay-owned types return the
-// stored Timeout without prediction fields.
+// and computed timeout for normal SD, LLM, and video tasks. Non-relay-owned types
+// return the stored Timeout without prediction fields.
 func DescribeExecutionTimeout(task *models.InferenceTask, gpuName string, gpuVram uint64) (ExecutionTimeoutDescription, error) {
-	cfg := config.GetConfig().TaskPricing
+	execution := config.GetConfig().Task.Timeout.Execution
+	requiredFilesHash, err := task.CalibrationModelFilesHash()
+	if err != nil {
+		return ExecutionTimeoutDescription{}, err
+	}
 	description := ExecutionTimeoutDescription{
-		ModelName:                  task.ModelName,
-		DType:                      task.DType,
-		QuantizationConfigHash:     hash32FromColumn(task.QuantizationConfigHash).Hex(),
-		TimeoutMultiplier:          cfg.TimeoutMultiplier,
-		MinExecutionTimeoutSeconds: cfg.MinExecutionTimeoutSeconds,
-		MaxExecutionTimeoutSeconds: cfg.MaxExecutionTimeoutSeconds,
-		ComputedTimeout:            task.Timeout,
+		ModelName:              task.ModelName,
+		DType:                  task.DType,
+		RequiredModelFilesHash: requiredFilesHash.Hex(),
+		QuantizationConfigHash: hash32FromColumn(task.QuantizationConfigHash).Hex(),
+		TimeoutMultiplier:      execution.TimeoutMultiplier,
+		ComputedTimeout:        task.Timeout,
 	}
 	if task.TaskType != models.TaskTypeSD && task.TaskType != models.TaskTypeLLM && task.TaskType != models.TaskTypeVideo {
 		return description, nil
 	}
-	globalTaskPricing.mu.Lock()
-	defer globalTaskPricing.mu.Unlock()
-	candidates := candidateCalibrationsLocked(task, gpuName, gpuVram, false)
+	minSeconds, maxSeconds, err := ExecutionTimeoutBounds(task.TaskType)
+	if err != nil {
+		return ExecutionTimeoutDescription{}, err
+	}
+	description.MinExecutionTimeoutSeconds = minSeconds
+	description.MaxExecutionTimeoutSeconds = maxSeconds
+
+	globalTaskPricing.mu.RLock()
+	defer globalTaskPricing.mu.RUnlock()
+	cached, exactReady := exactReadyCalibrationLocked(
+		taskModelCalibrationKey(task, requiredFilesHash),
+		gpuHardwareKey{name: gpuName, vram: gpuVram},
+	)
+	description.ColdStart = !exactReady
 	selectedParameters := initialExecutionParameters()
+	if exactReady {
+		selectedParameters = parametersFromRecord(&cached.record)
+		description.SelectedDType = cached.record.DType
+		description.MinVRAMRequirement = cached.record.MinVRAMRequirement
+		description.MaxVRAMRequirement = cached.record.MaxVRAMRequirement
+	}
 	prediction, err := computeEstimatedNodeSeconds(task, selectedParameters, task.ModelSwtiched)
 	if err != nil {
 		return ExecutionTimeoutDescription{}, err
 	}
-	allCandidatesReady := len(candidates) > 0
-	for _, cached := range candidates {
-		if !calibrationReady(&cached.record, task.TaskType) {
-			allCandidatesReady = false
-			break
-		}
-	}
-	description.ColdStart = !allCandidatesReady
-	selectedReadyCandidate := false
-	for _, cached := range candidates {
-		if !recordMatchesTaskConfig(&cached.record, task) {
-			description.FallbackUsed = true
-		}
-		if !calibrationReady(&cached.record, task.TaskType) {
-			continue
-		}
-		candidateParameters := parametersFromRecord(&cached.record)
-		candidate, candidateErr := computeEstimatedNodeSeconds(task, candidateParameters, task.ModelSwtiched)
-		if candidateErr != nil {
-			return ExecutionTimeoutDescription{}, candidateErr
-		}
-		if (allCandidatesReady && !selectedReadyCandidate) || candidate >= prediction {
-			prediction = candidate
-			selectedParameters = candidateParameters
-			description.SelectedDType = cached.record.DType
-			description.MinVRAMRequirement = cached.record.MinVRAMRequirement
-			description.MaxVRAMRequirement = cached.record.MaxVRAMRequirement
-		}
-		selectedReadyCandidate = true
-	}
 	setSDTimeoutContributions(&description, task, selectedParameters)
 	setLLMTimeoutContributions(&description, task, selectedParameters.llm)
 	description.PredictedExecutionSeconds = prediction
-	timeout := prediction * cfg.TimeoutMultiplier
-	timeout = math.Max(timeout, float64(cfg.MinExecutionTimeoutSeconds))
-	timeout = math.Min(timeout, float64(cfg.MaxExecutionTimeoutSeconds))
+	timeout := prediction * execution.TimeoutMultiplier
+	timeout = math.Max(timeout, float64(minSeconds))
+	timeout = math.Min(timeout, float64(maxSeconds))
 	description.ComputedTimeout = uint64(math.Ceil(timeout))
 	return description, nil
+}
+
+// ExecutionTimeoutBounds returns the configured min and max execution Timeout in seconds for an SD, LLM, or video task.
+func ExecutionTimeoutBounds(taskType models.TaskType) (uint64, uint64, error) {
+	execution := config.GetConfig().Task.Timeout.Execution
+	switch taskType {
+	case models.TaskTypeSD:
+		return execution.SD.MinExecutionTimeoutSeconds, execution.SD.MaxExecutionTimeoutSeconds, nil
+	case models.TaskTypeLLM:
+		return execution.LLM.MinExecutionTimeoutSeconds, execution.LLM.MaxExecutionTimeoutSeconds, nil
+	case models.TaskTypeVideo:
+		return execution.Video.MinExecutionTimeoutSeconds, execution.Video.MaxExecutionTimeoutSeconds, nil
+	default:
+		return 0, 0, fmt.Errorf("execution timeout bounds are not defined for task type %d", taskType)
+	}
+}
+
+// maxExecutionTimeoutSeconds returns the largest configured max execution Timeout across SD, LLM, and video tasks.
+func maxExecutionTimeoutSeconds() uint64 {
+	execution := config.GetConfig().Task.Timeout.Execution
+	return max(
+		execution.SD.MaxExecutionTimeoutSeconds,
+		execution.LLM.MaxExecutionTimeoutSeconds,
+		execution.Video.MaxExecutionTimeoutSeconds,
+	)
 }
 
 func setSDTimeoutContributions(description *ExecutionTimeoutDescription, task *models.InferenceTask, parameters executionParameters) {
@@ -890,11 +969,11 @@ func FlushTaskPricingCalibration(ctx context.Context, db *gorm.DB) error {
 	}
 	globalTaskPricing.mu.RLock()
 	dirty := make([]dirtyRecord, 0)
-	for _, cached := range globalTaskPricing.records {
+	forEachCalibrationLocked(func(_ gpuCalibrationKey, cached *cachedGPUCalibration) {
 		if cached.dirtyVersion != 0 {
 			dirty = append(dirty, dirtyRecord{record: cached.record, version: cached.dirtyVersion})
 		}
-	}
+	})
 	globalTaskPricing.mu.RUnlock()
 	if len(dirty) == 0 {
 		return nil
@@ -926,7 +1005,7 @@ func FlushTaskPricingCalibration(ctx context.Context, db *gorm.DB) error {
 	defer globalTaskPricing.mu.Unlock()
 	for i := range dirty {
 		key := keyFromRecord(dirty[i].record)
-		if cached, ok := globalTaskPricing.records[key]; ok && cached.dirtyVersion == dirty[i].version {
+		if cached, ok := lookupCalibrationLocked(key); ok && cached.dirtyVersion == dirty[i].version {
 			cached.dirtyVersion = 0
 		}
 	}
@@ -934,9 +1013,9 @@ func FlushTaskPricingCalibration(ctx context.Context, db *gorm.DB) error {
 }
 
 func CleanupTaskExecutionGPUSnapshots(now time.Time) int {
-	cfg := config.GetConfig().TaskPricing
-	maxAge := time.Duration(cfg.MaxExecutionTimeoutSeconds+
-		cfg.AppValidationTimeoutSeconds+cfg.ResultUploadTimeoutSeconds) * time.Second
+	timeouts := config.GetConfig().Task.Timeout
+	maxAge := time.Duration(maxExecutionTimeoutSeconds()+
+		timeouts.AppValidationTimeoutSeconds+timeouts.ResultUploadTimeoutSeconds) * time.Second
 	cutoff := now.Add(-maxAge)
 	globalTaskPricing.mu.Lock()
 	defer globalTaskPricing.mu.Unlock()
@@ -951,7 +1030,7 @@ func CleanupTaskExecutionGPUSnapshots(now time.Time) int {
 }
 
 func StartTaskPricingCalibrationFlush(ctx context.Context, db *gorm.DB) {
-	interval := time.Duration(config.GetConfig().TaskPricing.CalibrationFlushIntervalSeconds) * time.Second
+	interval := time.Duration(config.GetConfig().Task.Pricing.Calibration.CalibrationFlushIntervalSeconds) * time.Second
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -976,14 +1055,14 @@ func publishTaskPricingMetricsLocked() {
 	metrics.ResetTaskPricingCalibrationMetrics()
 	for key, parameters := range globalTaskPricing.aggregates {
 		metrics.SetTaskPricingCalibration(
-			metrics.TaskTypeLabel(key.taskType), key.modelName, key.dtype,
-			key.quantizationConfigHash.Hex(), key.vramDemand,
+			metrics.TaskTypeLabel(key.model.taskType), key.model.modelName, key.model.dtype,
+			key.model.requiredModelFilesHash.Hex(), key.model.quantizationConfigHash.Hex(), key.vramDemand,
 			parameters.sdOverhead, parameters.sdRate,
 			parameters.videoOverhead, parameters.videoRate,
 			parameters.llm.values(),
 		)
 	}
-	for key, cached := range globalTaskPricing.records {
+	forEachCalibrationLocked(func(key gpuCalibrationKey, cached *cachedGPUCalibration) {
 		samples := cached.record.SDSuccessSamples
 		if key.taskType == models.TaskTypeLLM {
 			samples = cached.record.LLMSuccessSamples
@@ -996,6 +1075,7 @@ func publishTaskPricingMetricsLocked() {
 			key.vram,
 			key.modelName,
 			key.dtype,
+			key.requiredModelFilesHash.Hex(),
 			key.quantizationConfigHash.Hex(),
 			cached.record.MinVRAMRequirement,
 			cached.record.MaxVRAMRequirement,
@@ -1006,5 +1086,5 @@ func publishTaskPricingMetricsLocked() {
 			parametersFromRecord(&cached.record).llm.values(),
 			samples,
 		)
-	}
+	})
 }

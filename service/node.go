@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crynux_relay/blockchain"
+	"crynux_relay/blockchain/bindings"
 	"crynux_relay/metrics"
 	"crynux_relay/models"
 	"database/sql"
@@ -16,14 +17,35 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const nodeStakingStatusStaked uint8 = 1
+
 var (
 	ErrDelegatedSlashJobInProgress  = errors.New("delegated slash job in progress")
 	ErrPendingSlashAlreadyProcessed = errors.New("pending slash has already been processed")
 	ErrNodeHealthExcluded           = errors.New("node health exclusion is active")
+	ErrNodeNotStaked                = errors.New("node is not staked on chain")
 	getStakingInfo                  = blockchain.GetStakingInfo
 	getNodeDelegatorShare           = blockchain.GetNodeDelegatorShare
 	getNodeStakingInfos             = blockchain.GetNodeStakingInfos
 )
+
+func SetNodeJoinChainReadersForTest(
+	stakingInfo func(context.Context, common.Address, string) (bindings.NodeStakingStakingInfo, error),
+	delegatorShare func(context.Context, common.Address, string) (uint8, error),
+	stakingInfos func(context.Context, common.Address, string) ([]common.Address, []*big.Int, error),
+) func() {
+	originalStakingInfo := getStakingInfo
+	originalDelegatorShare := getNodeDelegatorShare
+	originalStakingInfos := getNodeStakingInfos
+	getStakingInfo = stakingInfo
+	getNodeDelegatorShare = delegatorShare
+	getNodeStakingInfos = stakingInfos
+	return func() {
+		getStakingInfo = originalStakingInfo
+		getNodeDelegatorShare = originalDelegatorShare
+		getNodeStakingInfos = originalStakingInfos
+	}
+}
 
 type chainDelegation struct {
 	DelegatorAddress string
@@ -44,10 +66,11 @@ func SetNodeStatusJoin(ctx context.Context, db *gorm.DB, node *models.Node, mode
 	if err != nil {
 		return err
 	}
-	stakingAmount := new(big.Int).Set(stakingInfo.StakedBalance)
-	if stakingAmount.Cmp(&node.StakeAmount.Int) != 0 {
-		return errors.New("staking amount mismatch")
+	if stakingInfo.Status != nodeStakingStatusStaked || stakingInfo.StakedBalance.Sign() <= 0 {
+		return ErrNodeNotStaked
 	}
+	stakingAmount := new(big.Int).Set(stakingInfo.StakedBalance)
+	node.StakeAmount = models.BigInt{Int: *stakingAmount}
 	delegatorShare, err := getNodeDelegatorShare(ctx, nodeAddress, node.Network)
 	if err != nil {
 		return err

@@ -65,7 +65,7 @@ When a task start transaction fails with a node status conflict, Relay MUST re-r
 
 Relay MUST run one matching scheduler. Each matching round executes these steps in order:
 
-1. Fetch queued tasks from the database ordered by `priority DESC, id ASC`, limited to `task_matching.batch_size` tasks. Expired queued tasks MUST be skipped and left to the timeout processor as specified in [task_timeout.md](./task_timeout.md).
+1. Fetch queued tasks from the database ordered by `priority DESC, id ASC`, limited to `task.matching.batch_size` tasks. Expired queued tasks MUST be skipped and left to the timeout processor as specified in [task_timeout.md](./task_timeout.md).
 2. Take the current node scheduling index state as the round's node view.
 3. Iterate the fetched tasks in queue order. For each task:
    1. Compute the qualified node set from the index by applying the hard filters defined in [node_selection.md](./node_selection.md), including active health exclusion, and excluding nodes already reserved in this round. Every health calculation in one candidate-set computation MUST use the same current time.
@@ -78,7 +78,7 @@ Relay MUST run one matching scheduler. Each matching round executes these steps 
 5. Execute `SetTaskStatusStarted` for all matched pairs. Executions MAY run concurrently across pairs. Before changing task or node state, task start MUST reload the node from the database and recompute effective health. If persistent health exclusion is active, task start MUST fail and leave the task `Queued` and node `Available`. If the persistent flag is set but effective health has reached the exit threshold, the transaction MUST set the task `Started`, set the node `Busy`, set the current task, and clear `health_excluded` atomically. The task start transaction MUST retain its optimistic status guards, trace snapshot capture, and metrics. Task start MUST resolve the exact model files of the execution and MUST store them on the task as `ExecutionModelFileHashes` in the same transaction that starts the task, as specified in [Execution Model Files](#execution-model-files). Task start MUST NOT emit model download events, create `NodeModel` rows, or modify the node's in-memory model state.
 6. Release the reservation of every pair whose task start failed. The task remains queued and re-enters matching in a later round. The node's index entry MUST be resynced from the database before reuse.
 
-Relay MUST start the next round immediately when the current round matched at least one task, and MUST otherwise wait `task_matching.tick_interval_seconds` before the next round.
+Relay MUST start the next round immediately when the current round matched at least one task, and MUST otherwise wait `task.matching.tick_interval_seconds` before the next round.
 
 ### Priority and Reservation Semantics
 
@@ -129,8 +129,8 @@ Task creation MUST detect and persist `RequireLinuxCuda` as specified in [quanti
 
 Relay MUST define these settings in every runtime configuration template:
 
-- `task_matching.batch_size`
-- `task_matching.tick_interval_seconds`
+- `task.matching.batch_size`
+- `task.matching.tick_interval_seconds`
 
 ## Trace and Metrics Visibility
 

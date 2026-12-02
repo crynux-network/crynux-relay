@@ -71,47 +71,65 @@ stats:
 network_flops:
   gpu_flops_file: "config/gpu_flops.json"
 task:
-  passive_slash_mode: true
-  video_distance_mean_threshold: 10
-  video_distance_max_threshold: 20
-  video_audio_distance_threshold: 16
-  video_upload_audio_distance_threshold: 2
-  history_cleanup_batch_size: 2000
-  batch_create_max_items: 100
-  batch_status_max_items: 500
-  batch_validate_max_items: 100
-  batch_abort_max_items: 100
   result_max_uncompressed_bytes: 1073741824
-  timeout_query_batch_size: 100
-task_pricing:
-  initial_sd_overhead_seconds: 30
-  initial_seconds_per_sd_pixel_step: 0.00003814697265625
-  initial_video_overhead_seconds: 30
-  initial_seconds_per_video_unit: 0.000001
-  initial_llm_constant_seconds: 30
-  initial_llm_seconds_per_input_byte: 0.0001
-  initial_llm_seconds_per_output_token: 0.1
-  initial_llm_model_switch_seconds: 120
-  initial_llm_seconds_per_image: 10
-  initial_llm_seconds_per_megapixel: 5
-  calibration_alpha: 0.1
-  calibration_regularization: 0.000000001
-  calibration_max_positive_residual_multiple: 3
-  calibration_warmup_success_samples: 10
-  calibration_flush_interval_seconds: 3600
-  default_llm_max_new_tokens: 256
-  base_vram: 8
-  default_queue_timeout_seconds: 21600
-  max_queue_timeout_seconds: 259200
-  app_validation_timeout_seconds: 600
-  result_upload_timeout_seconds: 600
-  timeout_multiplier: 2
-  min_execution_timeout_seconds: 60
-  max_execution_timeout_seconds: 7200
-  queued_task_priority_snapshot_interval_seconds: 300
-task_matching:
-  batch_size: 100
-  tick_interval_seconds: 2
+  validation:
+    video_distance_mean_threshold: 10
+    video_distance_max_threshold: 20
+    video_audio_distance_threshold: 16
+    video_upload_audio_distance_threshold: 2
+    passive_slash_mode: true
+  history:
+    history_cleanup_batch_size: 2000
+  batch:
+    batch_create_max_items: 100
+    batch_status_max_items: 500
+    batch_validate_max_items: 100
+    batch_abort_max_items: 100
+  matching:
+    batch_size: 100
+    tick_interval_seconds: 2
+  schema:
+    stable_diffusion_inference: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/image-task.json"
+    gpt_inference: "https://raw.githubusercontent.com/crynux-network/gpt-task/main/schema/gpt-inference-task.json"
+    stable_diffusion_finetune_lora: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/stable-diffusion-finetune-lora-task.json"
+    video_inference: "https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/video-task.json"
+  pricing:
+    base_vram: 8
+    default_llm_max_new_tokens: 256
+    queued_task_priority_snapshot_interval_seconds: 300
+    calibration:
+      initial_sd_overhead_seconds: 30
+      initial_seconds_per_sd_pixel_step: 0.00003814697265625
+      initial_video_overhead_seconds: 30
+      initial_seconds_per_video_unit: 0.000001
+      initial_llm_constant_seconds: 30
+      initial_llm_seconds_per_input_byte: 0.0001
+      initial_llm_seconds_per_output_token: 0.1
+      initial_llm_model_switch_seconds: 120
+      initial_llm_seconds_per_image: 10
+      initial_llm_seconds_per_megapixel: 5
+      calibration_alpha: 0.1
+      calibration_regularization: 0.000000001
+      calibration_max_positive_residual_multiple: 3
+      calibration_warmup_success_samples: 10
+      calibration_flush_interval_seconds: 3600
+  timeout:
+    default_queue_timeout_seconds: 21600
+    max_queue_timeout_seconds: 259200
+    app_validation_timeout_seconds: 600
+    result_upload_timeout_seconds: 600
+    scan_batch_size: 100
+    execution:
+      timeout_multiplier: 2
+      sd:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
+      llm:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
+      video:
+        min_execution_timeout_seconds: 60
+        max_execution_timeout_seconds: 7200
 model_distribution:
   controller_interval_seconds: 60
   demand_window_seconds: 1800

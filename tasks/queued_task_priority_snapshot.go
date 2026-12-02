@@ -10,7 +10,7 @@ import (
 )
 
 func StartQueuedTaskPrioritySnapshotRefresh(ctx context.Context) {
-	intervalSeconds := config.GetConfig().TaskPricing.QueuedTaskPrioritySnapshotIntervalSeconds
+	intervalSeconds := config.GetConfig().Task.Pricing.QueuedTaskPrioritySnapshotIntervalSeconds
 	ticker := time.NewTicker(time.Duration(intervalSeconds) * time.Second)
 	defer ticker.Stop()
 

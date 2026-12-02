@@ -54,14 +54,14 @@ func ResolveQueueTimeout(taskType models.TaskType, requested *uint64) (uint64, e
 		}
 		return 0, nil
 	}
-	pricing := config.GetConfig().TaskPricing
+	timeouts := config.GetConfig().Task.Timeout
 	if requested == nil {
-		return pricing.DefaultQueueTimeoutSeconds, nil
+		return timeouts.DefaultQueueTimeoutSeconds, nil
 	}
 	if *requested == 0 {
 		return 0, ErrQueueTimeoutZero
 	}
-	if *requested > pricing.MaxQueueTimeoutSeconds {
+	if *requested > timeouts.MaxQueueTimeoutSeconds {
 		return 0, ErrQueueTimeoutTooLarge
 	}
 	return *requested, nil
@@ -81,13 +81,13 @@ func GetQueueDeadline(task *models.InferenceTask) (time.Time, bool) {
 	}
 	seconds := task.QueueTimeout
 	if seconds == 0 {
-		seconds = config.GetConfig().TaskPricing.DefaultQueueTimeoutSeconds
+		seconds = config.GetConfig().Task.Timeout.DefaultQueueTimeoutSeconds
 	}
 	return task.CreateTime.Time.Add(time.Duration(seconds) * time.Second), true
 }
 
 func GetTaskDeadline(task *models.InferenceTask) (time.Time, TaskTimeoutPhase, string, models.TaskAbortReason, bool) {
-	pricing := config.GetConfig().TaskPricing
+	timeouts := config.GetConfig().Task.Timeout
 	if task.Status == models.TaskQueued {
 		if deadline, ok := GetQueueDeadline(task); ok {
 			if UsesRelayOwnedTimeouts(task) {
@@ -120,12 +120,12 @@ func GetTaskDeadline(task *models.InferenceTask) (time.Time, TaskTimeoutPhase, s
 		}
 	case models.TaskScoreReady, models.TaskErrorReported:
 		if task.ScoreReadyTime.Valid {
-			return task.ScoreReadyTime.Time.Add(time.Duration(pricing.AppValidationTimeoutSeconds) * time.Second),
+			return task.ScoreReadyTime.Time.Add(time.Duration(timeouts.AppValidationTimeoutSeconds) * time.Second),
 				TaskTimeoutPhaseAppValidation, "app", models.TaskAbortCreatorValidationTimeout, true
 		}
 	case models.TaskValidated, models.TaskGroupValidated:
 		if task.ValidatedTime.Valid {
-			return task.ValidatedTime.Time.Add(time.Duration(pricing.ResultUploadTimeoutSeconds) * time.Second),
+			return task.ValidatedTime.Time.Add(time.Duration(timeouts.ResultUploadTimeoutSeconds) * time.Second),
 				TaskTimeoutPhaseResultUpload, "node", models.TaskAbortResultUploadTimeout, true
 		}
 	}
@@ -336,7 +336,7 @@ func processTaskTimeouts(ctx context.Context) {
 				continue
 			}
 
-			tasks, err := getDueTaskDeadlines(ctx, config.GetDB(), now, config.GetConfig().Task.TimeoutQueryBatchSize, cursor)
+			tasks, err := getDueTaskDeadlines(ctx, config.GetDB(), now, config.GetConfig().Task.Timeout.ScanBatchSize, cursor)
 			if err != nil {
 				log.Errorf("StartTask: get due task deadlines error: %v", err)
 			} else {

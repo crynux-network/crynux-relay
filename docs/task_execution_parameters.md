@@ -36,7 +36,7 @@ An LLM calibration sample MUST use the actual `usage.completion_tokens` from the
 
 ## GPU Parameter Identity
 
-Relay MUST maintain one parameter record for each exact `(TaskType, GPUName, GPUVram, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` key. `DType` MUST be one of `float16`, `bfloat16`, and `float32`, stored lowercased. `RequiredModelFilesHash` MUST be the SHA-256 of the sorted concatenation of the task's `ExecutionModelFileHashes`. The record MUST contain:
+Relay MUST maintain at most one parameter record for each exact `(TaskType, GPUName, GPUVram, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` key. `DType` MUST be one of `float16`, `bfloat16`, and `float32`, stored lowercased. Each model file entry in the set MUST carry a 40-character lowercase hexadecimal commit `revision`. `RequiredModelFilesHash` MUST be the SHA-256 of the sorted concatenation of the 32-byte SHA-256 `ModelFileHash` values of those exact model files (`ExecutionModelFileHashes` after task start, or `RequiredModelFileHashes` before task start), covering the base model and any SD or video `components` while excluding LoRA. Different commit revisions produce different `RequiredModelFilesHash` values and MUST be treated as distinct model configurations. `ModelName` is stored for readability and metric labeling alongside `(TaskType, RequiredModelFilesHash, DType, QuantizationConfigHash)`. The record MUST contain:
 
 - SD `overhead_seconds`.
 - SD `seconds_per_sd_pixel_step`.
@@ -69,9 +69,9 @@ Calibration MUST use the snapshot that records the GPU variant at execution star
 Relay MUST remove a snapshot after the task can no longer provide a calibration sample. For an LLM `TaskEndGroupRefund`, Relay MUST retain the snapshot until a same-score group result supplies verified completion tokens or the group can no longer supply them. Background cleanup MUST remove snapshots older than the maximum remaining lifecycle after `TaskStarted`:
 
 ```
-max_execution_timeout_seconds
-    + app_validation_timeout_seconds
-    + result_upload_timeout_seconds
+max(task.timeout.execution.{sd,llm,video}.max_execution_timeout_seconds)
+    + task.timeout.app_validation_timeout_seconds
+    + task.timeout.result_upload_timeout_seconds
 ```
 
 SDFT LoRA MUST NOT write an execution GPU calibration snapshot and MUST NOT update SD, video, or LLM execution parameters.
@@ -134,31 +134,40 @@ Relay MUST update the SD and video two-dimensional and LLM six-dimensional `Xᵀ
 
 `calibration_alpha` MUST be greater than `0` and less than `1`. SD, video, and LLM exponentially weighted least squares MUST use the same configured value.
 
-Every runtime configuration template MUST explicitly define positive SD and video initial overheads, positive SD, video, and LLM initial parameters (`initial_video_overhead_seconds` and `initial_seconds_per_video_unit` for video), `calibration_warmup_success_samples`, a one-hour calibration flush interval, regularization, and the maximum positive residual multiple. LLM warmup samples MUST be at least `3`. Missing or invalid values MUST prevent Relay startup.
+Every runtime configuration template MUST explicitly define under `task.pricing.calibration` positive SD and video initial overheads, positive SD, video, and LLM initial parameters (`initial_video_overhead_seconds` and `initial_seconds_per_video_unit` for video), `calibration_warmup_success_samples`, a one-hour calibration flush interval, regularization, and the maximum positive residual multiple. LLM warmup samples MUST be at least `3`. Missing or invalid values MUST prevent Relay startup.
 
-## Initialization and Cold Start
+## Initialization, Readiness, and Parameter Selection
 
-For a known model configuration, Relay MUST select records with the same task type, model name, `QuantizationConfigHash`, and concrete `dtype` as the frozen task. Relay MUST NOT select records whose `dtype` differs. Priority aggregation MUST give every selected record equal weight. Timeout selection MUST calculate the complete prediction from each selected record and use the maximum.
+A calibration record is ready for its task type only when its cumulative successful-sample count reaches `calibration_warmup_success_samples` and its record uses the current formula version of that task type:
 
-If no record matches the model configuration, Relay MUST compare the task `MinVRAM` with every candidate record interval. Distance MUST be `0` when the interval contains `MinVRAM`; otherwise distance MUST be the difference to the nearest interval boundary. For a selected GPU, Relay MUST first use nearest records for the exact GPU name and VRAM, and MUST use other GPU names with the same VRAM only when the exact GPU has no records. Equal-distance priority candidates MUST be averaged with equal weight. Equal-distance Timeout candidates MUST use the maximum complete prediction. If no candidate exists, Relay MUST use configured initial parameters.
+- SD: `SDSuccessSamples >= calibration_warmup_success_samples` and `SDFormulaVersion` equals the current SD formula version. Full rank across both SD dimensions MUST NOT be required.
+- Video: `VideoSuccessSamples >= calibration_warmup_success_samples` and `VideoFormulaVersion` equals the current video formula version. Full rank across both video dimensions MUST NOT be required.
+- LLM: `LLMSuccessSamples >= calibration_warmup_success_samples` and `LLMFormulaVersion` equals the current LLM formula version. Full rank across all six LLM dimensions MUST NOT be required.
 
-Inherited parameters MUST NOT increase the target variant's own successful-sample count and MUST NOT populate its own SD, video, or LLM fitting matrices. Cumulative successful-sample counts MUST be used only to determine whether a record has samples and whether the exact GPU variant has completed cold start.
+Relay restart MUST produce the same readiness decision from persisted sample counts and formula versions.
 
-An SD calibration record completes cold start only when its own successful-sample count reaches `calibration_warmup_success_samples` and its record uses the current SD formula version. Full rank across both SD dimensions MUST NOT be required.
+Every runtime estimation path — queue priority pricing, the public execution-time coefficients APIs, dispatch execution Timeout, and dispatch estimated completion time — MUST select only ready calibration records whose `(TaskType, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` matches the target model execution configuration exactly. Unready records MUST NOT be used in any estimation path. Records from any other model configuration, `dtype`, quantization configuration, or commit revision MUST NOT be selected.
 
-A video calibration record completes cold start only when its own successful-sample count reaches `calibration_warmup_success_samples` and its record uses the current video formula version. Full rank across both video dimensions MUST NOT be required.
+Relay MUST apply one unified hardware selection rule across all estimation paths:
 
-An LLM calibration record completes cold start only when its own successful-sample count reaches `calibration_warmup_success_samples` and its record uses the current LLM formula version. Full rank across all six dimensions MUST NOT be required.
+1. **Specific GPU `(gpu_name, gpu_vram)`** (dispatch execution `Timeout`, dispatch `EstimatedCompletionTime`, task creation with `RequiredGPU`, and the public execution-time API in `gpu_name` + `gpu_vram` mode):
+   - When the exact `(gpu_name, gpu_vram)` record for the exact model configuration is ready, Relay MUST use that record's coefficients (`ColdStart = false`).
+   - Otherwise (`ColdStart = true`), Relay MUST use the configured `initial` parameters. Records of other `GPUName` or `GPUVram` values MUST NOT be used for a specific GPU.
+   - The lookup MUST read the exact record by its full calibration key with O(1) complexity and MUST NOT iterate other calibration records.
+2. **Minimum VRAM `min_vram`** (task creation without `RequiredGPU` and the public execution-time API in `min_vram` mode):
+   - Relay MUST select all ready records with `GPUVram >= min_vram` for the exact model configuration. When one or more such ready records exist, Relay MUST compute the equal-weight arithmetic mean of their coefficients.
+   - When no such ready record exists, Relay MUST use the configured `initial` parameters.
+   - The selection MUST iterate only the records of the exact model configuration and MUST NOT iterate records of other model configurations.
 
-Before cold start completes, Relay MUST calculate the current task's full predicted duration from configured initial parameters and from every selected same-VRAM record that has completed cold start. Relay MUST use the maximum complete prediction. Relay MUST compare complete predictions and MUST NOT combine the maximum of individual coefficients. An incomplete fitted record MUST NOT participate. If no selected record has completed cold start, Relay MUST use the configured initial prediction.
-
-After cold start completes, Relay MUST use the exact GPU variant's own parameters. Relay restart MUST produce the same readiness decision from persisted sample counts and fitting matrices.
+Cumulative successful-sample counts MUST NOT be used as aggregation weights. Configured `initial` values MUST NOT increase a target GPU variant's own successful-sample count and MUST NOT populate its own SD, video, or LLM fitting matrices.
 
 ## Cache, Persistence, and Metrics
 
 Relay MUST persist GPU execution parameter records in the `gpu_execution_calibrations` table. Each row MUST store the calibration-key `dtype` as a concrete lowercased value. Runtime selection MUST match that `dtype` exactly and MUST NOT treat any value as a wildcard.
 
 Relay MUST load all persisted GPU execution parameter records once at startup. Runtime reads and updates MUST use the in-memory cache. Task creation, candidate filtering, node selection, dispatch, and execution-time calculation MUST NOT query the calibration table.
+
+The in-memory cache MUST group records by the exact model configuration `(TaskType, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` and, inside each group, index each record by `(GPUName, GPUVram)`. Each record MUST be stored once. Each group MUST maintain the number of its ready records and the largest `GPUVram` among its ready records. Relay MUST update these two values when a record of the group is stored at startup and when a runtime sample changes the record's readiness. A `min_vram` selection MUST return the configured `initial` parameters without iterating the group when the group has no ready record or its largest ready `GPUVram` is below `min_vram`.
 
 When a persisted record has an older SD formula version, Relay MUST preserve its video and LLM coefficients, fitting state, and sample counts, reset its SD fitting state and SD sample count, initialize SD `overhead_seconds` and `seconds_per_sd_pixel_step` from required production configuration, assign the current SD formula version, and mark the record dirty for the normal flush process.
 
@@ -185,4 +194,4 @@ The sample-count metric MUST expose cumulative successful samples by the complet
 
 Grafana MUST display the LLM text input and output coefficients as seconds per 5,000 units by multiplying the base metrics by `5000`. The model-switch, image-count, and image-megapixel coefficients MUST be displayed in their base units. Grafana MUST display the SD and video overhead coefficients in seconds without unit conversion. Grafana MUST display the SD pixel-step coefficient as seconds per 512×512 image-step by multiplying the base metric by `512 * 512`. Grafana MUST display the video unit coefficient as seconds per 832×480 frame-step by multiplying the base metric by `832 * 480`. Relay storage, calculation, and `/metrics` output MUST remain in base units.
 
-Queue ordering MUST read these parameters as specified in [task-pricing.md](./task-pricing.md). Execution Timeout calculation MUST read these parameters as specified in [task_timeout.md](./task_timeout.md).
+Queue ordering MUST read these parameters as specified in [task-pricing.md](./task-pricing.md). Public coefficient queries MUST read these parameters as specified in [task_execution_time.md](./task_execution_time.md). Execution Timeout and estimated completion time calculation MUST read these parameters as specified in [task_timeout.md](./task_timeout.md).

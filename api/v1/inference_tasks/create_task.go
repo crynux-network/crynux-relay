@@ -65,7 +65,7 @@ func CreateTask(c *gin.Context, in *TaskInputWithSignature) (*TaskResponse, erro
 		in.RequiredGPU = &normalizedRequiredGPU
 	}
 
-	if config.GetConfig().Task.TaskWhitelistEnabled {
+	if config.GetConfig().Task.Whitelist.TaskWhitelistEnabled {
 		allowed, err := service.IsTaskCreatorWhitelisted(c.Request.Context(), config.GetDB(), address)
 		if err != nil {
 			if errors.Is(err, service.ErrInvalidTaskWhitelistAddress) {

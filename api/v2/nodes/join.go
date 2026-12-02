@@ -6,9 +6,7 @@ import (
 	"crynux_relay/config"
 	"crynux_relay/models"
 	"crynux_relay/service"
-	"crynux_relay/utils"
 	"errors"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -24,7 +22,7 @@ type NodeJoinInput struct {
 	GPUVram    uint64                  `json:"gpu_vram" description:"gpu_vram" validate:"required"`
 	Version    string                  `json:"version" description:"version" validate:"required"`
 	ModelFiles []models.ModelFileEntry `json:"model_files" description:"node local model files with concrete revisions" validate:"required"`
-	Staking    models.BigInt           `json:"staking" description:"staking amount" validate:"required"`
+	Staking    models.BigInt           `json:"staking" description:"ignored; the node stake is read from the blockchain" validate:"required"`
 }
 
 type NodeJoinInputWithSignature struct {
@@ -105,13 +103,6 @@ func NodeJoin(c *gin.Context, in *NodeJoinInputWithSignature) (*response.Respons
 	service.AdjustNodeQosForJoin(node, isNewNode)
 	rejoinQosFloorAfter := service.CaptureNodeQosTraceValues(node)
 
-	stakeAmount := &in.Staking.Int
-	if stakeAmount.Sign() == 0 {
-		appConfig := config.GetConfig()
-		stakeAmount = utils.EtherToWei(big.NewInt(int64(appConfig.Task.StakeAmount)))
-	}
-	node.StakeAmount = models.BigInt{Int: *stakeAmount}
-
 	err = service.SetNodeStatusJoin(c.Request.Context(), config.GetDB(), node, modelFiles)
 	if refreshErr := service.RefreshNodeIndexLocked(c.Request.Context(), config.GetDB(), in.Address); refreshErr != nil {
 		log.Errorf("NodeJoin: refresh node index for %s error: %v", in.Address, refreshErr)
@@ -119,6 +110,9 @@ func NodeJoin(c *gin.Context, in *NodeJoinInputWithSignature) (*response.Respons
 	if err != nil {
 		if errors.Is(err, service.ErrDelegatedSlashJobInProgress) {
 			return nil, response.NewValidationErrorResponse("address", "Delegated slash job in progress")
+		}
+		if errors.Is(err, service.ErrNodeNotStaked) {
+			return nil, response.NewValidationErrorResponse("address", "Node is not staked on chain")
 		}
 		return nil, response.NewExceptionResponse(err)
 	}

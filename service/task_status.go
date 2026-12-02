@@ -27,7 +27,7 @@ func CreateTask(ctx context.Context, db *gorm.DB, task *models.InferenceTask) er
 	if err := ApplyTaskPricing(task); err != nil {
 		return err
 	}
-	if config.GetConfig().Task.ModelWhitelistEnabled {
+	if config.GetConfig().Task.Whitelist.ModelWhitelistEnabled {
 		if err := CheckTaskModelsWhitelisted(task); err != nil {
 			return err
 		}
@@ -439,7 +439,7 @@ func SetTaskStatusEndInvalidated(ctx context.Context, db *gorm.DB, originTask *m
 	if err != nil {
 		return err
 	}
-	passiveSlashMode := config.GetConfig().Task.PassiveSlashMode != nil && *config.GetConfig().Task.PassiveSlashMode
+	passiveSlashMode := config.GetConfig().Task.Validation.PassiveSlashMode != nil && *config.GetConfig().Task.Validation.PassiveSlashMode
 	return ExecuteNodeStateUpdate(ctx, db, []string{originTask.SelectedNode}, func() error {
 		return setTaskStatusEndInvalidatedWithEvidence(ctx, db, originTask, node, evidence, evidenceComplete, passiveSlashMode)
 	})
@@ -458,7 +458,7 @@ func SetTaskStatusEndInvalidatedWithEvidence(ctx context.Context, db *gorm.DB, o
 	if err != nil {
 		return err
 	}
-	passiveSlashMode := config.GetConfig().Task.PassiveSlashMode != nil && *config.GetConfig().Task.PassiveSlashMode
+	passiveSlashMode := config.GetConfig().Task.Validation.PassiveSlashMode != nil && *config.GetConfig().Task.Validation.PassiveSlashMode
 	return setTaskStatusEndInvalidatedWithEvidence(ctx, db, originTask, node, evidence, evidenceComplete, passiveSlashMode)
 }
 
