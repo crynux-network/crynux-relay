@@ -4,7 +4,7 @@ This document specifies the Relay-wide loaded model projection and the public AP
 
 ## Table Responsibilities
 
-`loaded_models` is the successful-execution projection for models that have completed at least one qualifying terminal task on Relay. Each row keeps the exact-file identity of one successful execution configuration. It is the data source for `GET /v2/loaded-models`, which aggregates rows into public views as specified in [Public View Aggregation](#public-view-aggregation). Rows and `min_vram` values are retained as historical evidence and MUST NOT be deleted when nodes quit or stop holding the model. When `task.model_whitelist_enabled` is `true`, Relay MUST delete `loaded_models` rows whose `model_id` is not whitelisted during whitelist cache load and refresh pruning, as specified in [model_whitelist.md](./model_whitelist.md).
+`loaded_models` is the successful-execution projection for models that have completed at least one qualifying terminal task on Relay. Each row keeps the exact-file identity of one successful execution configuration. It is the data source for `GET /v2/loaded-models`, which aggregates rows into public views as specified in [Public View Aggregation](#public-view-aggregation). Rows and `min_vram` values are retained as historical evidence and MUST NOT be deleted when nodes quit or stop holding the model. When `task.whitelist.model_whitelist_enabled` is `true`, Relay MUST delete `loaded_models` rows whose `model_id` is not whitelisted during whitelist cache load and refresh pruning, as specified in [model_whitelist.md](./model_whitelist.md).
 
 `loaded_models` MUST NOT participate in task matching, model distribution, or create-time HuggingFace validation skip decisions. Those paths use `node_models` as specified in [model_distribution.md](./model_distribution.md) and [node_selection.md](./node_selection.md).
 
@@ -46,7 +46,7 @@ Relay SHALL keep an in-memory pending update cache for successful task execution
 
 ## Update Rules
 
-When a task status transition to `TaskEndSuccess`, `TaskEndGroupSuccess`, or `TaskEndGroupRefund` has committed successfully, Relay MUST record the task's row identity, model name, model type, quantization configuration, model cache config, execution model file hashes, and the selected node VRAM in the in-memory pending update cache. Relay MUST NOT record the pending update when the derived model cache config does not hash to the task's `RequestedModelCacheHash`. When `task.model_whitelist_enabled` is `true` and the task `model_id` is not whitelisted, Relay MUST NOT record the pending update. Relay MUST NOT perform `loaded_models` database writes inside the task status transaction.
+When a task status transition to `TaskEndSuccess`, `TaskEndGroupSuccess`, or `TaskEndGroupRefund` has committed successfully, Relay MUST record the task's row identity, model name, model type, quantization configuration, model cache config, execution model file hashes, and the selected node VRAM in the in-memory pending update cache. Relay MUST NOT record the pending update when the derived model cache config does not hash to the task's `RequestedModelCacheHash`. When `task.whitelist.model_whitelist_enabled` is `true` and the task `model_id` is not whitelisted, Relay MUST NOT record the pending update. Relay MUST NOT perform `loaded_models` database writes inside the task status transaction.
 
 The pending update cache MUST keep the minimum observed VRAM per row identity:
 
@@ -80,7 +80,7 @@ Relay MUST aggregate `loaded_models` rows into views as follows:
 
 A row has a complete `model_cache_config` only when the value is non-empty valid JSON and its SHA-256 equals the row's `model_cache_hash`. Relay MUST NOT return a view from a row without a complete `model_cache_config`.
 
-When `task.model_whitelist_enabled` is `true`, Relay MUST exclude rows whose `model_id` is not whitelisted before aggregation.
+When `task.whitelist.model_whitelist_enabled` is `true`, Relay MUST exclude rows whose `model_id` is not whitelisted before aggregation.
 
 ## Node Count Aggregation
 

@@ -6,8 +6,8 @@ This document specifies automatic retention cleanup for finished inference task 
 
 | Config | Behavior |
 |--------|----------|
-| `task.history_retention_days` | `0` disables cleanup. A value `N > 0` deletes eligible history older than `N` days. |
-| `task.history_cleanup_batch_size` | Positive batch size for both cleanup paths. Each hourly tick deletes in batches of this size until no eligible rows remain. |
+| `task.history.history_retention_days` | `0` disables cleanup. A value `N > 0` deletes eligible history older than `N` days. |
+| `task.history.history_cleanup_batch_size` | Positive batch size for both cleanup paths. Each hourly tick deletes in batches of this size until no eligible rows remain. |
 
 Relay MUST evaluate retention on an hourly background tick. Each enabled tick MUST run task history cleanup, then event history cleanup, using the same UTC cutoff `now - N days`.
 

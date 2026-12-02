@@ -148,8 +148,8 @@ func filterIndexEntriesForTaskAt(task *models.InferenceTask, entries []*NodeInde
 
 func filterIndexEntriesByNodeNamePolicy(ctx context.Context, entries []*NodeIndexEntry) ([]*NodeIndexEntry, error) {
 	cfg := config.GetConfig()
-	minimumNodeNameNumber := cfg.Task.MinimumNodeNameNumber
-	nodeNameWhitelistEnabled := cfg.Task.NodeNameWhitelistEnabled
+	minimumNodeNameNumber := cfg.Task.Whitelist.MinimumNodeNameNumber
+	nodeNameWhitelistEnabled := cfg.Task.Whitelist.NodeNameWhitelistEnabled
 	if minimumNodeNameNumber == 0 && !nodeNameWhitelistEnabled {
 		return entries, nil
 	}
@@ -343,7 +343,7 @@ func hasUnreservedEligibleNode(entries []*NodeIndexEntry, reserved map[string]st
 // start transactions for all matched pairs. It returns the number of matched
 // pairs.
 func runMatchingRound(ctx context.Context) (int, error) {
-	batchSize := config.GetConfig().TaskMatching.BatchSize
+	batchSize := config.GetConfig().Task.Matching.BatchSize
 	entries := SnapshotNodeIndex()
 
 	reserved := make(map[string]struct{})
@@ -368,7 +368,7 @@ func runMatchingRound(ctx context.Context) (int, error) {
 			if isQueuedTaskTimedOut(task, now) {
 				continue
 			}
-			if config.GetConfig().Task.ModelWhitelistEnabled {
+			if config.GetConfig().Task.Whitelist.ModelWhitelistEnabled {
 				if err := CheckTaskModelsWhitelisted(task); err != nil {
 					if !errors.Is(err, ErrModelNotWhitelisted) {
 						return len(pairs), err
@@ -470,7 +470,7 @@ func startMatchedPair(ctx context.Context, pair *matchedPair) {
 // round starts immediately when the current round matched at least one task,
 // and otherwise after the configured tick interval.
 func runMatchingScheduler(ctx context.Context) {
-	tickInterval := time.Duration(config.GetConfig().TaskMatching.TickIntervalSeconds * float64(time.Second))
+	tickInterval := time.Duration(config.GetConfig().Task.Matching.TickIntervalSeconds * float64(time.Second))
 	timer := time.NewTimer(tickInterval)
 	defer timer.Stop()
 

@@ -129,7 +129,7 @@ func TestGetTimedOutQueuedTasks(t *testing.T) {
 	}
 
 	now := time.Now()
-	queueTimeout := time.Duration(config.GetConfig().TaskPricing.DefaultQueueTimeoutSeconds) * time.Second
+	queueTimeout := time.Duration(config.GetConfig().Task.Timeout.DefaultQueueTimeoutSeconds) * time.Second
 	tasks := []models.InferenceTask{
 		{
 			TaskIDCommitment: "expired-sdft-queued",
@@ -247,8 +247,8 @@ func TestGetQueueDeadline(t *testing.T) {
 
 func TestResolveQueueTimeout(t *testing.T) {
 	initServiceTestConfig(t)
-	defaultSeconds := config.GetConfig().TaskPricing.DefaultQueueTimeoutSeconds
-	maxSeconds := config.GetConfig().TaskPricing.MaxQueueTimeoutSeconds
+	defaultSeconds := config.GetConfig().Task.Timeout.DefaultQueueTimeoutSeconds
+	maxSeconds := config.GetConfig().Task.Timeout.MaxQueueTimeoutSeconds
 
 	got, err := ResolveQueueTimeout(models.TaskTypeLLM, nil)
 	if err != nil {
@@ -382,10 +382,10 @@ func TestGetTaskTransitionDeadlineUsesRelayOwnedPhases(t *testing.T) {
 		status  models.TaskStatus
 		seconds uint64
 	}{
-		{status: models.TaskScoreReady, seconds: config.GetConfig().TaskPricing.AppValidationTimeoutSeconds},
-		{status: models.TaskErrorReported, seconds: config.GetConfig().TaskPricing.AppValidationTimeoutSeconds},
-		{status: models.TaskValidated, seconds: config.GetConfig().TaskPricing.ResultUploadTimeoutSeconds},
-		{status: models.TaskGroupValidated, seconds: config.GetConfig().TaskPricing.ResultUploadTimeoutSeconds},
+		{status: models.TaskScoreReady, seconds: config.GetConfig().Task.Timeout.AppValidationTimeoutSeconds},
+		{status: models.TaskErrorReported, seconds: config.GetConfig().Task.Timeout.AppValidationTimeoutSeconds},
+		{status: models.TaskValidated, seconds: config.GetConfig().Task.Timeout.ResultUploadTimeoutSeconds},
+		{status: models.TaskGroupValidated, seconds: config.GetConfig().Task.Timeout.ResultUploadTimeoutSeconds},
 	}
 	for _, test := range tests {
 		deadline, err := getTaskTransitionDeadline(&task, test.status, transitionTime)

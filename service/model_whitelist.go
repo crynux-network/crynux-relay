@@ -110,7 +110,7 @@ func modelWhitelistEnforced() bool {
 	if cfg == nil {
 		return false
 	}
-	return cfg.Task.ModelWhitelistEnabled
+	return cfg.Task.Whitelist.ModelWhitelistEnabled
 }
 
 func afterModelWhitelistCacheUpdated(ctx context.Context, db *gorm.DB) error {

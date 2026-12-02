@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crynux_relay/config"
+	"crynux_relay/metrics"
 	"crynux_relay/models"
 	"database/sql"
 	"encoding/base64"
@@ -14,9 +15,11 @@ import (
 	"math"
 	"math/big"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"gorm.io/gorm"
 )
 
@@ -43,9 +46,7 @@ func testSDRate(gpuName string, gpuVram uint64) float64 {
 }
 
 func testSDCoefficients(gpuName string, gpuVram uint64) (overhead, secondsPer512 float64) {
-	globalTaskPricing.mu.RLock()
-	defer globalTaskPricing.mu.RUnlock()
-	for _, cached := range globalTaskPricing.records {
+	for _, cached := range testCalibrations() {
 		if cached.record.TaskType == models.TaskTypeSD && cached.record.GPUName == gpuName && cached.record.GPUVram == gpuVram {
 			return cached.record.SDOverheadSeconds, cached.record.SecondsPerSDPixelStep * 512 * 512
 		}
@@ -97,9 +98,7 @@ func calibrateTestLLMSample(t *testing.T, taskID string, inputBytes, completionT
 	if err := CalibrateUploadedLLMTask(task, completionTokens); err != nil {
 		t.Fatalf("calibrate LLM sample: %v", err)
 	}
-	globalTaskPricing.mu.RLock()
-	defer globalTaskPricing.mu.RUnlock()
-	for _, cached := range globalTaskPricing.records {
+	for _, cached := range testCalibrations() {
 		if cached.record.TaskType == models.TaskTypeLLM && cached.record.GPUName == "A100" && cached.record.GPUVram == 40 {
 			return cached.record
 		}
@@ -360,17 +359,15 @@ func TestComputeEstimatedNodeSecondsUsesStoredLLMMaxNewTokens(t *testing.T) {
 func TestCalibrateUploadedLLMTaskRequiresTerminalSuccessStatus(t *testing.T) {
 	initTaskPricingTestStore(t)
 	key := gpuCalibrationKey{taskType: models.TaskTypeLLM, name: "A100", vram: 40, dtype: "bfloat16", requiredModelFilesHash: models.RequiredModelFilesHash(nil)}
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.records[key] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
+	storeTestCalibration(key, &cachedGPUCalibration{record: models.GPUExecutionCalibration{
 		TaskType:                 models.TaskTypeLLM,
 		GPUName:                  "A100",
 		GPUVram:                  40,
-		DType:           "bfloat16",
+		DType:                    "bfloat16",
 		LLMConstantSeconds:       30,
 		LLMSecondsPerInputByte:   0.0001,
 		LLMSecondsPerOutputToken: 0.1,
-	}}
-	globalTaskPricing.mu.Unlock()
+	}})
 
 	input := uint64(100)
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -389,9 +386,7 @@ func TestCalibrateUploadedLLMTaskRequiresTerminalSuccessStatus(t *testing.T) {
 	if err := CalibrateUploadedLLMTask(task, 10); err != nil {
 		t.Fatalf("calibrate with non-terminal status: %v", err)
 	}
-	globalTaskPricing.mu.RLock()
-	samplesBefore := globalTaskPricing.records[key].record.LLMSuccessSamples
-	globalTaskPricing.mu.RUnlock()
+	samplesBefore := testCalibration(t, key).record.LLMSuccessSamples
 	if samplesBefore != 0 {
 		t.Fatalf("expected no calibration before EndSuccess, got %d samples", samplesBefore)
 	}
@@ -400,9 +395,7 @@ func TestCalibrateUploadedLLMTaskRequiresTerminalSuccessStatus(t *testing.T) {
 	if err := CalibrateUploadedLLMTask(task, 10); err != nil {
 		t.Fatalf("calibrate after EndSuccess: %v", err)
 	}
-	globalTaskPricing.mu.RLock()
-	samplesAfter := globalTaskPricing.records[key].record.LLMSuccessSamples
-	globalTaskPricing.mu.RUnlock()
+	samplesAfter := testCalibration(t, key).record.LLMSuccessSamples
 	if samplesAfter != 1 {
 		t.Fatalf("expected calibration after EndSuccess memory status, got %d samples", samplesAfter)
 	}
@@ -436,16 +429,28 @@ func TestCalibrateValidatedSDTaskTracksDurationWithSingleWorkload(t *testing.T) 
 	}
 }
 
-func TestTaskPricingAggregationUsesSimpleGPUAverage(t *testing.T) {
+func TestTaskPricingAggregationUsesSimpleGPUAverageOfReadyRecords(t *testing.T) {
 	initTaskPricingTestStore(t)
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.records[gpuCalibrationKey{name: "A", vram: 40}] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
-		GPUName: "A", GPUVram: 40, SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 10.0 / (512 * 512), SDSuccessSamples: 100,
-	}}
-	globalTaskPricing.records[gpuCalibrationKey{name: "B", vram: 80}] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
-		GPUName: "B", GPUVram: 80, SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 30.0 / (512 * 512), SDSuccessSamples: 1,
-	}}
-	globalTaskPricing.mu.Unlock()
+	emptyFilesHash := models.RequiredModelFilesHash(nil)
+	for _, record := range []models.GPUExecutionCalibration{
+		{
+			TaskType: models.TaskTypeSD, GPUName: "A", GPUVram: 40, ModelName: "model", DType: "float16",
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 10.0 / (512 * 512), SDSuccessSamples: 100,
+		},
+		{
+			TaskType: models.TaskTypeSD, GPUName: "B", GPUVram: 80, ModelName: "model", DType: "float16",
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 30.0 / (512 * 512), SDSuccessSamples: 10,
+		},
+		{
+			TaskType: models.TaskTypeSD, GPUName: "Unready", GPUVram: 80, ModelName: "model", DType: "float16",
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 500.0 / (512 * 512), SDSuccessSamples: 2,
+		},
+	} {
+		storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
+	}
 	task := &models.InferenceTask{
 		TaskType: models.TaskTypeSD,
 		TaskArgs: testSDPricingTaskArgs,
@@ -461,14 +466,26 @@ func TestTaskPricingAggregationUsesSimpleGPUAverage(t *testing.T) {
 
 func TestRequiredGPUUsesExactParametersWithoutAggregateKey(t *testing.T) {
 	initTaskPricingTestStore(t)
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.records[gpuCalibrationKey{name: "B", vram: 40}] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
-		GPUName: "B", GPUVram: 40, SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 20.0 / (512 * 512), SDSuccessSamples: 1,
-	}}
-	globalTaskPricing.mu.Unlock()
+	emptyFilesHash := models.RequiredModelFilesHash(nil)
+	for _, record := range []models.GPUExecutionCalibration{
+		{
+			TaskType: models.TaskTypeSD, GPUName: "A", GPUVram: 40, ModelName: "model", DType: "float16",
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 20.0 / (512 * 512), SDSuccessSamples: 10,
+		},
+		{
+			TaskType: models.TaskTypeSD, GPUName: "B", GPUVram: 40, ModelName: "model", DType: "float16",
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 90.0 / (512 * 512), SDSuccessSamples: 10,
+		},
+	} {
+		putTestCalibration(record)
+	}
 	task := &models.InferenceTask{
 		TaskType:        models.TaskTypeSD,
 		TaskArgs:        testSDPricingTaskArgs,
+		ModelName:       "model",
+		DType:           "float16",
 		RequiredGPU:     "A",
 		RequiredGPUVRAM: 40,
 	}
@@ -476,33 +493,81 @@ func TestRequiredGPUUsesExactParametersWithoutAggregateKey(t *testing.T) {
 		t.Fatalf("apply task pricing: %v", err)
 	}
 	if math.Abs(task.EstimatedNodeSeconds-50) > 1e-9 {
-		t.Fatalf("expected same-VRAM initialization, got %f", task.EstimatedNodeSeconds)
+		t.Fatalf("expected exact ready record estimate 50, got %f", task.EstimatedNodeSeconds)
 	}
-	globalTaskPricing.mu.RLock()
-	defer globalTaskPricing.mu.RUnlock()
-	if len(globalTaskPricing.aggregates) != 0 {
+	if testAggregateCount() != 0 {
 		t.Fatal("required GPU task created an aggregate pricing key")
 	}
 }
 
-func TestComputeExecutionTimeoutColdStartUsesSlowestReadySameVRAM(t *testing.T) {
+func TestRequiredGPUWithoutExactReadyRecordUsesInitial(t *testing.T) {
 	initTaskPricingTestStore(t)
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.records[gpuCalibrationKey{name: "target", vram: 40}] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
-		GPUName: "target", GPUVram: 40, SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 1.0 / (512 * 512), SDSuccessSamples: 2,
-	}}
-	globalTaskPricing.records[gpuCalibrationKey{name: "slow", vram: 40}] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
-		GPUName: "slow", GPUVram: 40, SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 100.0 / (512 * 512), SDSuccessSamples: 10,
-	}}
-	globalTaskPricing.mu.Unlock()
+	emptyFilesHash := models.RequiredModelFilesHash(nil)
+	for _, record := range []models.GPUExecutionCalibration{
+		{
+			TaskType: models.TaskTypeSD, GPUName: "A", GPUVram: 40, ModelName: "model", DType: "float16",
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      1, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 1.0 / (512 * 512), SDSuccessSamples: 2,
+		},
+		{
+			TaskType: models.TaskTypeSD, GPUName: "B", GPUVram: 40, ModelName: "model", DType: "float16",
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 20.0 / (512 * 512), SDSuccessSamples: 10,
+		},
+	} {
+		putTestCalibration(record)
+	}
+	initial := initialExecutionParameters()
+	parameters := mustPricingParameters(t, &models.InferenceTask{
+		TaskType: models.TaskTypeSD, ModelName: "model", DType: "float16",
+		RequiredGPU: "A", RequiredGPUVRAM: 40,
+	})
+	if parameters.sdOverhead != initial.sdOverhead || parameters.sdRate != initial.sdRate {
+		t.Fatalf("expected initial parameters without exact ready record, got %+v", parameters)
+	}
+	parameters = mustPricingParameters(t, &models.InferenceTask{
+		TaskType: models.TaskTypeSD, ModelName: "model", DType: "float16",
+		RequiredGPU: "C", RequiredGPUVRAM: 40,
+	})
+	if parameters.sdOverhead != initial.sdOverhead || parameters.sdRate != initial.sdRate {
+		t.Fatalf("expected initial parameters for GPU without record, got %+v", parameters)
+	}
+}
+
+func TestComputeExecutionTimeoutColdStartUsesInitialWhenExactRecordUnready(t *testing.T) {
+	initTaskPricingTestStore(t)
+	emptyFilesHash := models.RequiredModelFilesHash(nil)
+	for _, record := range []models.GPUExecutionCalibration{
+		{
+			TaskType: models.TaskTypeSD, GPUName: "target", GPUVram: 40,
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 1.0 / (512 * 512), SDSuccessSamples: 2,
+		},
+		{
+			TaskType: models.TaskTypeSD, GPUName: "slow", GPUVram: 40,
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 100.0 / (512 * 512), SDSuccessSamples: 10,
+		},
+	} {
+		storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
+	}
 	units := uint64(512 * 512)
 	task := &models.InferenceTask{TaskType: models.TaskTypeSD, SDUnits: &units}
+	initialPrediction, err := computeEstimatedNodeSeconds(task, initialExecutionParameters(), false)
+	if err != nil {
+		t.Fatalf("compute initial prediction: %v", err)
+	}
+	execution := config.GetConfig().Task.Timeout.Execution
+	expectedTimeout := uint64(math.Ceil(math.Min(
+		math.Max(initialPrediction*execution.TimeoutMultiplier, float64(execution.SD.MinExecutionTimeoutSeconds)),
+		float64(execution.SD.MaxExecutionTimeoutSeconds),
+	)))
 	timeout, err := ComputeExecutionTimeout(task, "target", 40)
 	if err != nil {
 		t.Fatalf("compute timeout: %v", err)
 	}
-	if timeout != 260 {
-		t.Fatalf("expected cold-start timeout 260, got %d", timeout)
+	if timeout != expectedTimeout {
+		t.Fatalf("expected initial cold-start timeout %d, got %d", expectedTimeout, timeout)
 	}
 
 	description, err := DescribeExecutionTimeout(task, "target", 40)
@@ -512,8 +577,14 @@ func TestComputeExecutionTimeoutColdStartUsesSlowestReadySameVRAM(t *testing.T) 
 	if !description.ColdStart {
 		t.Fatal("expected cold-start description")
 	}
-	if description.ComputedTimeout != 260 {
-		t.Fatalf("expected described timeout 260, got %d", description.ComputedTimeout)
+	if description.ComputedTimeout != expectedTimeout {
+		t.Fatalf("expected described timeout %d, got %d", expectedTimeout, description.ComputedTimeout)
+	}
+	if description.PredictedExecutionSeconds != initialPrediction {
+		t.Fatalf("expected initial prediction %f, got %f", initialPrediction, description.PredictedExecutionSeconds)
+	}
+	if description.SelectedDType != "" || description.MinVRAMRequirement != 0 || description.MaxVRAMRequirement != 0 {
+		t.Fatalf("cold start must not report a selected record, got %+v", description)
 	}
 	if description.PredictedExecutionSeconds <= 0 {
 		t.Fatalf("expected positive predicted seconds, got %v", description.PredictedExecutionSeconds)
@@ -529,18 +600,17 @@ func TestComputeExecutionTimeoutUsesReadyCalibrationBelowInitialPrediction(t *te
 	rate := 1.0 / float64(units)
 	record := models.GPUExecutionCalibration{
 		TaskType: models.TaskTypeSD, GPUName: "target", GPUVram: 40,
-		SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: rate, SDSuccessSamples: 10,
+		RequiredModelFilesHash: models.RequiredModelFilesHash(nil).Bytes(),
+		SDOverheadSeconds:      30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: rate, SDSuccessSamples: 10,
 	}
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.records[keyFromRecord(record)] = &cachedGPUCalibration{record: record}
-	globalTaskPricing.mu.Unlock()
+	storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
 
 	task := &models.InferenceTask{TaskType: models.TaskTypeSD, SDUnits: &units}
 	description, err := DescribeExecutionTimeout(task, "target", 40)
 	if err != nil {
 		t.Fatalf("describe timeout: %v", err)
 	}
-	expected := config.GetConfig().TaskPricing.InitialSDOverheadSeconds + 1
+	expected := config.GetConfig().Task.Pricing.Calibration.InitialSDOverheadSeconds + 1
 	if math.Abs(description.PredictedExecutionSeconds-expected) > 1e-9 {
 		t.Fatalf("predicted seconds = %f, want ready calibration %f", description.PredictedExecutionSeconds, expected)
 	}
@@ -564,8 +634,8 @@ func TestComputeExecutionTimeoutIncludesModelSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compute timeout with switch: %v", err)
 	}
-	expectedIncrease := uint64(math.Ceil(config.GetConfig().TaskPricing.InitialLLMModelSwitchSeconds *
-		config.GetConfig().TaskPricing.TimeoutMultiplier))
+	expectedIncrease := uint64(math.Ceil(config.GetConfig().Task.Pricing.Calibration.InitialLLMModelSwitchSeconds *
+		config.GetConfig().Task.Timeout.Execution.TimeoutMultiplier))
 	if withSwitch-withoutSwitch != expectedIncrease {
 		t.Fatalf("model switch timeout increase = %d, want %d", withSwitch-withoutSwitch, expectedIncrease)
 	}
@@ -598,7 +668,7 @@ func TestLLMEWLSSingleLargeInputSampleFits(t *testing.T) {
 func TestLLMEWLSStoresSmallInputInOriginalByteUnits(t *testing.T) {
 	initTaskPricingTestStore(t)
 	record := calibrateTestLLMSample(t, "small-input", 10, 20, 20)
-	alpha := config.GetConfig().TaskPricing.CalibrationAlpha
+	alpha := config.GetConfig().Task.Pricing.Calibration.CalibrationAlpha
 
 	if record.LLMXTX01 != alpha*10 || record.LLMXTX11 != alpha*10*10 {
 		t.Fatalf("input-byte matrix entries were scaled before persistence: XTX01=%v XTX11=%v", record.LLMXTX01, record.LLMXTX11)
@@ -635,23 +705,21 @@ func TestLLMEWLSFitsIndependentNonnegativeCoefficients(t *testing.T) {
 			t.Fatalf("calibrate sample %d: %v", i, err)
 		}
 	}
-	globalTaskPricing.mu.RLock()
 	var record models.GPUExecutionCalibration
-	for _, cached := range globalTaskPricing.records {
+	for _, cached := range testCalibrations() {
 		if cached.record.TaskType == models.TaskTypeLLM && cached.record.GPUName == "A100" && cached.record.GPUVram == 40 {
 			record = cached.record
 		}
 	}
-	globalTaskPricing.mu.RUnlock()
 	coefficients := []float64{record.LLMConstantSeconds, record.LLMSecondsPerInputByte, record.LLMSecondsPerOutputToken}
 	for i, coefficient := range coefficients {
 		if coefficient < 0 {
 			t.Fatalf("coefficient %d is negative: %f", i, coefficient)
 		}
 	}
-	if math.Abs(record.LLMModelSwitchSeconds-config.GetConfig().TaskPricing.InitialLLMModelSwitchSeconds) > 1e-9 ||
-		math.Abs(record.LLMSecondsPerImage-config.GetConfig().TaskPricing.InitialLLMSecondsPerImage) > 1e-9 ||
-		math.Abs(record.LLMSecondsPerMegapixel-config.GetConfig().TaskPricing.InitialLLMSecondsPerMegapixel) > 1e-9 {
+	if math.Abs(record.LLMModelSwitchSeconds-config.GetConfig().Task.Pricing.Calibration.InitialLLMModelSwitchSeconds) > 1e-9 ||
+		math.Abs(record.LLMSecondsPerImage-config.GetConfig().Task.Pricing.Calibration.InitialLLMSecondsPerImage) > 1e-9 ||
+		math.Abs(record.LLMSecondsPerMegapixel-config.GetConfig().Task.Pricing.Calibration.InitialLLMSecondsPerMegapixel) > 1e-9 {
 		t.Fatalf("unobserved coefficients did not retain their initial values: %+v", record)
 	}
 }
@@ -659,25 +727,23 @@ func TestLLMEWLSFitsIndependentNonnegativeCoefficients(t *testing.T) {
 func TestCalibrateUploadedLLMTaskDoesNotCommitWhenFitFails(t *testing.T) {
 	initTaskPricingTestStore(t)
 	cfg := config.GetConfig()
-	originalRegularization := cfg.TaskPricing.CalibrationRegularization
-	cfg.TaskPricing.CalibrationRegularization = 0
+	originalRegularization := cfg.Task.Pricing.Calibration.CalibrationRegularization
+	cfg.Task.Pricing.Calibration.CalibrationRegularization = 0
 	t.Cleanup(func() {
-		cfg.TaskPricing.CalibrationRegularization = originalRegularization
+		cfg.Task.Pricing.Calibration.CalibrationRegularization = originalRegularization
 	})
 
 	key := gpuCalibrationKey{taskType: models.TaskTypeLLM, name: "A100", vram: 40, dtype: "bfloat16", requiredModelFilesHash: models.RequiredModelFilesHash(nil)}
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.records[key] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
+	storeTestCalibration(key, &cachedGPUCalibration{record: models.GPUExecutionCalibration{
 		TaskType:                 models.TaskTypeLLM,
 		GPUName:                  "A100",
 		GPUVram:                  40,
-		DType:           "bfloat16",
+		DType:                    "bfloat16",
 		LLMConstantSeconds:       30,
 		LLMSecondsPerInputByte:   0.0001,
 		LLMSecondsPerOutputToken: 0.1,
 		LLMSuccessSamples:        4,
-	}}
-	globalTaskPricing.mu.Unlock()
+	}})
 
 	input := uint64(100)
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -697,11 +763,9 @@ func TestCalibrateUploadedLLMTaskDoesNotCommitWhenFitFails(t *testing.T) {
 		t.Fatalf("unexpected fit failure: %v", err)
 	}
 
-	globalTaskPricing.mu.RLock()
-	cached := globalTaskPricing.records[key]
+	cached := testCalibration(t, key)
 	record := cached.record
 	dirty := cached.dirtyVersion != 0
-	globalTaskPricing.mu.RUnlock()
 	if record.LLMSuccessSamples != 4 {
 		t.Fatalf("LLMSuccessSamples = %d, want 4", record.LLMSuccessSamples)
 	}
@@ -799,8 +863,8 @@ func TestCalibrationFlushRetainsConcurrentUpdate(t *testing.T) {
 	task := &models.InferenceTask{
 		TaskIDCommitment: "concurrent-flush", TaskType: models.TaskTypeSD, Status: models.TaskValidated,
 		ModelName: "model", DType: "float16", MinVRAM: 8, SDUnits: &units,
-		TaskArgs:   `{"base_model":"model","dtype":"float16","task_config":{"num_images_per_prompt":1,"image_width":512,"image_height":512,"steps":1}}`,
-		StartTime:  sql.NullTime{Time: start, Valid: true},
+		TaskArgs:       `{"base_model":"model","dtype":"float16","task_config":{"num_images_per_prompt":1,"image_width":512,"image_height":512,"steps":1}}`,
+		StartTime:      sql.NullTime{Time: start, Valid: true},
 		ScoreReadyTime: sql.NullTime{Time: start.Add(60 * time.Second), Valid: true},
 	}
 	CaptureTaskExecutionGPUSnapshot(task.TaskIDCommitment, "A100", 40)
@@ -836,9 +900,7 @@ func TestCalibrationFlushRetainsConcurrentUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("calibration key: %v", err)
 	}
-	globalTaskPricing.mu.RLock()
-	dirty := globalTaskPricing.records[key].dirtyVersion
-	globalTaskPricing.mu.RUnlock()
+	dirty := testCalibration(t, key).dirtyVersion
 	if dirty == 0 {
 		t.Fatal("concurrent update was incorrectly marked clean")
 	}
@@ -862,14 +924,12 @@ func TestInitTaskPricingResetsOldLLMFormulaAndPreservesSD(t *testing.T) {
 	if err := InitTaskPricing(context.Background(), db); err != nil {
 		t.Fatalf("init task pricing: %v", err)
 	}
-	globalTaskPricing.mu.RLock()
-	cached := globalTaskPricing.records[gpuCalibrationKey{name: "A100", vram: 40}]
-	globalTaskPricing.mu.RUnlock()
+	cached := testCalibration(t, gpuCalibrationKey{name: "A100", vram: 40})
 	if cached.record.SDOverheadSeconds != 30 || cached.record.SecondsPerSDPixelStep != 0.25 || cached.record.SDSuccessSamples != 7 {
 		t.Fatalf("SD calibration changed: %+v", cached.record)
 	}
 	if cached.record.LLMFormulaVersion != llmFormulaVersion || cached.record.LLMSuccessSamples != 0 ||
-		cached.record.LLMConstantSeconds != config.GetConfig().TaskPricing.InitialLLMConstantSeconds ||
+		cached.record.LLMConstantSeconds != config.GetConfig().Task.Pricing.Calibration.InitialLLMConstantSeconds ||
 		cached.dirtyVersion == 0 {
 		t.Fatalf("old LLM formula was not reset: %+v", cached)
 	}
@@ -893,9 +953,7 @@ func TestInitTaskPricingResetsOldSDFormulaAndPreservesLLM(t *testing.T) {
 	if err := InitTaskPricing(context.Background(), db); err != nil {
 		t.Fatalf("init task pricing: %v", err)
 	}
-	globalTaskPricing.mu.RLock()
-	cached := globalTaskPricing.records[gpuCalibrationKey{name: "A100", vram: 40}]
-	globalTaskPricing.mu.RUnlock()
+	cached := testCalibration(t, gpuCalibrationKey{name: "A100", vram: 40})
 	initial := initialExecutionParameters()
 	if cached.record.SDFormulaVersion != sdFormulaVersion || cached.record.SDSuccessSamples != 0 ||
 		cached.record.SDOverheadSeconds != initial.sdOverhead ||
@@ -910,16 +968,21 @@ func TestInitTaskPricingResetsOldSDFormulaAndPreservesLLM(t *testing.T) {
 
 func TestTaskPricingAggregationAveragesSDOverhead(t *testing.T) {
 	initTaskPricingTestStore(t)
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.records[gpuCalibrationKey{name: "A", vram: 40}] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
-		GPUName: "A", GPUVram: 40, SDOverheadSeconds: 10, SDFormulaVersion: sdFormulaVersion,
-		SecondsPerSDPixelStep: 10.0 / (512 * 512), SDSuccessSamples: 10,
-	}}
-	globalTaskPricing.records[gpuCalibrationKey{name: "B", vram: 80}] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
-		GPUName: "B", GPUVram: 80, SDOverheadSeconds: 50, SDFormulaVersion: sdFormulaVersion,
-		SecondsPerSDPixelStep: 10.0 / (512 * 512), SDSuccessSamples: 10,
-	}}
-	globalTaskPricing.mu.Unlock()
+	emptyFilesHash := models.RequiredModelFilesHash(nil)
+	for _, record := range []models.GPUExecutionCalibration{
+		{
+			TaskType: models.TaskTypeSD, GPUName: "A", GPUVram: 40, ModelName: "model", DType: "float16",
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      10, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 10.0 / (512 * 512), SDSuccessSamples: 10,
+		},
+		{
+			TaskType: models.TaskTypeSD, GPUName: "B", GPUVram: 80, ModelName: "model", DType: "float16",
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			SDOverheadSeconds:      50, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 10.0 / (512 * 512), SDSuccessSamples: 10,
+		},
+	} {
+		storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
+	}
 	task := &models.InferenceTask{
 		TaskType: models.TaskTypeSD,
 		TaskArgs: testSDPricingTaskArgs,
@@ -947,26 +1010,24 @@ func TestCalibrateValidatedSDTaskTruncatesPositiveResidual(t *testing.T) {
 func TestCalibrateValidatedSDTaskDoesNotCommitWhenFitFails(t *testing.T) {
 	initTaskPricingTestStore(t)
 	cfg := config.GetConfig()
-	originalRegularization := cfg.TaskPricing.CalibrationRegularization
-	cfg.TaskPricing.CalibrationRegularization = 0
+	originalRegularization := cfg.Task.Pricing.Calibration.CalibrationRegularization
+	cfg.Task.Pricing.Calibration.CalibrationRegularization = 0
 	t.Cleanup(func() {
-		cfg.TaskPricing.CalibrationRegularization = originalRegularization
+		cfg.Task.Pricing.Calibration.CalibrationRegularization = originalRegularization
 	})
 
 	key := gpuCalibrationKey{taskType: models.TaskTypeSD, name: "A100", vram: 40, dtype: "bfloat16", requiredModelFilesHash: models.RequiredModelFilesHash(nil)}
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.records[key] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
+	storeTestCalibration(key, &cachedGPUCalibration{record: models.GPUExecutionCalibration{
 		TaskType:              models.TaskTypeSD,
 		GPUName:               "A100",
 		GPUVram:               40,
-		DType:        "bfloat16",
+		DType:                 "bfloat16",
 		SDOverheadSeconds:     30,
 		SecondsPerSDPixelStep: 0.00003814697265625,
 		SDFormulaVersion:      sdFormulaVersion,
 		SDXTX00:               -1,
 		SDSuccessSamples:      4,
-	}}
-	globalTaskPricing.mu.Unlock()
+	}})
 
 	units := uint64(512 * 512)
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -987,11 +1048,9 @@ func TestCalibrateValidatedSDTaskDoesNotCommitWhenFitFails(t *testing.T) {
 		t.Fatalf("unexpected fit failure: %v", err)
 	}
 
-	globalTaskPricing.mu.RLock()
-	cached := globalTaskPricing.records[key]
+	cached := testCalibration(t, key)
 	record := cached.record
 	dirty := cached.dirtyVersion != 0
-	globalTaskPricing.mu.RUnlock()
 	if record.SDSuccessSamples != 4 {
 		t.Fatalf("SDSuccessSamples = %d, want 4", record.SDSuccessSamples)
 	}
@@ -1005,21 +1064,19 @@ func TestCalibrateValidatedSDTaskDoesNotCommitWhenFitFails(t *testing.T) {
 
 func TestCleanupTaskExecutionGPUSnapshotsExcludesQueueTimeout(t *testing.T) {
 	initTaskPricingTestStore(t)
-	cfg := config.GetConfig().TaskPricing
-	maxAgeWithoutQueue := time.Duration(cfg.MaxExecutionTimeoutSeconds+
-		cfg.AppValidationTimeoutSeconds+cfg.ResultUploadTimeoutSeconds) * time.Second
+	timeouts := config.GetConfig().Task.Timeout
+	maxAgeWithoutQueue := time.Duration(maxExecutionTimeoutSeconds()+
+		timeouts.AppValidationTimeoutSeconds+timeouts.ResultUploadTimeoutSeconds) * time.Second
 	now := time.Now()
 
 	CaptureTaskExecutionGPUSnapshot("fresh-snapshot", "A100", 40)
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.snapshots["stale-after-start"] = executionGPUSnapshot{
+	storeTestSnapshot("stale-after-start", executionGPUSnapshot{
 		GPUName: "A100", GPUVram: 40, CapturedAt: now.Add(-(maxAgeWithoutQueue + time.Second)),
-	}
-	globalTaskPricing.snapshots["still-within-queue-window"] = executionGPUSnapshot{
+	})
+	storeTestSnapshot("still-within-queue-window", executionGPUSnapshot{
 		GPUName: "A100", GPUVram: 40,
 		CapturedAt: now.Add(-(maxAgeWithoutQueue - time.Minute)),
-	}
-	globalTaskPricing.mu.Unlock()
+	})
 
 	removed := CleanupTaskExecutionGPUSnapshots(now)
 	if removed != 1 {
@@ -1039,11 +1096,9 @@ func TestCleanupTaskExecutionGPUSnapshotsExcludesQueueTimeout(t *testing.T) {
 func TestCalibrateUploadedLLMTaskSkipsResidualTruncateWhenPredictionNonPositive(t *testing.T) {
 	initTaskPricingTestStore(t)
 	key := gpuCalibrationKey{taskType: models.TaskTypeLLM, name: "A100", vram: 40, dtype: "bfloat16", requiredModelFilesHash: models.RequiredModelFilesHash(nil)}
-	globalTaskPricing.mu.Lock()
-	globalTaskPricing.records[key] = &cachedGPUCalibration{record: models.GPUExecutionCalibration{
+	storeTestCalibration(key, &cachedGPUCalibration{record: models.GPUExecutionCalibration{
 		TaskType: models.TaskTypeLLM, GPUName: "A100", GPUVram: 40, DType: "bfloat16",
-	}}
-	globalTaskPricing.mu.Unlock()
+	}})
 
 	input := uint64(1000)
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -1063,9 +1118,7 @@ func TestCalibrateUploadedLLMTaskSkipsResidualTruncateWhenPredictionNonPositive(
 		t.Fatalf("calibrate: %v", err)
 	}
 
-	globalTaskPricing.mu.RLock()
-	record := globalTaskPricing.records[key].record
-	globalTaskPricing.mu.RUnlock()
+	record := testCalibration(t, key).record
 	if record.LLMSuccessSamples != 1 {
 		t.Fatalf("expected one success sample, got %d", record.LLMSuccessSamples)
 	}
@@ -1085,7 +1138,7 @@ func TestCalibrationSeparatesModelConfigAndUpdatesVRAMRange(t *testing.T) {
 		task := &models.InferenceTask{
 			TaskIDCommitment: id, TaskType: models.TaskTypeSD, Status: models.TaskValidated,
 			ModelName: model, DType: dtype, MinVRAM: minVRAM, SDUnits: &units,
-			TaskArgs: fmt.Sprintf(`{"base_model":%q,"dtype":%q,"task_config":{"num_images_per_prompt":1,"image_width":512,"image_height":512,"steps":1}}`, model, dtype),
+			TaskArgs:               fmt.Sprintf(`{"base_model":%q,"dtype":%q,"task_config":{"num_images_per_prompt":1,"image_width":512,"image_height":512,"steps":1}}`, model, dtype),
 			QuantizationConfigHash: models.Hash32{quantizationID}.Bytes(),
 			StartTime:              sql.NullTime{Time: start, Valid: true},
 			ScoreReadyTime:         sql.NullTime{Time: start.Add(60 * time.Second), Valid: true},
@@ -1100,16 +1153,14 @@ func TestCalibrationSeparatesModelConfigAndUpdatesVRAMRange(t *testing.T) {
 	calibrate("b-12", "model-b", "bfloat16", 0, 12)
 	calibrate("quantized", "model-a", "float16", 4, 12)
 
-	globalTaskPricing.mu.RLock()
-	defer globalTaskPricing.mu.RUnlock()
-	if len(globalTaskPricing.records) != 3 {
-		t.Fatalf("records = %d, want 3", len(globalTaskPricing.records))
+	if records := testCalibrations(); len(records) != 3 {
+		t.Fatalf("records = %d, want 3", len(records))
 	}
 	key := gpuCalibrationKey{
 		taskType: models.TaskTypeSD, name: "A100", vram: 40, modelName: "model-a",
 		dtype: "float16", requiredModelFilesHash: models.RequiredModelFilesHash(nil),
 	}
-	record := globalTaskPricing.records[key].record
+	record := testCalibration(t, key).record
 	if record.MinVRAMRequirement != 8 || record.MaxVRAMRequirement != 16 || record.SDSuccessSamples != 2 {
 		t.Fatalf("unexpected model-a range: %+v", record)
 	}
@@ -1117,19 +1168,20 @@ func TestCalibrationSeparatesModelConfigAndUpdatesVRAMRange(t *testing.T) {
 
 func TestPricingUsesExactDTypeCalibration(t *testing.T) {
 	initTaskPricingTestStore(t)
-	globalTaskPricing.mu.Lock()
+	emptyFilesHash := models.RequiredModelFilesHash(nil)
 	for _, item := range []struct {
 		dtype string
 		rate  float64
 	}{{"float16", 10}, {"bfloat16", 30}} {
 		record := models.GPUExecutionCalibration{
 			TaskType: models.TaskTypeSD, GPUName: "A100", GPUVram: 40, ModelName: "model",
-			DType: item.dtype, MinVRAMRequirement: 8, MaxVRAMRequirement: 24,
+			DType:                  item.dtype,
+			RequiredModelFilesHash: emptyFilesHash.Bytes(),
+			MinVRAMRequirement:     8, MaxVRAMRequirement: 24,
 			SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: item.rate / (512 * 512), SDSuccessSamples: 10,
 		}
-		globalTaskPricing.records[keyFromRecord(record)] = &cachedGPUCalibration{record: record}
+		storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
 	}
-	globalTaskPricing.mu.Unlock()
 	task := &models.InferenceTask{
 		TaskType: models.TaskTypeSD,
 		TaskArgs: `{"base_model":"model","dtype":"bfloat16","task_config":{"num_images_per_prompt":1,"image_width":512,"image_height":512,"steps":1}}`,
@@ -1143,28 +1195,108 @@ func TestPricingUsesExactDTypeCalibration(t *testing.T) {
 	}
 }
 
-func TestUnknownModelUsesNearestVRAMInterval(t *testing.T) {
+func TestUnknownModelPricingIgnoresOtherModelCalibration(t *testing.T) {
 	initTaskPricingTestStore(t)
-	globalTaskPricing.mu.Lock()
+	emptyFilesHash := models.RequiredModelFilesHash(nil)
 	for _, record := range []models.GPUExecutionCalibration{
-		{TaskType: models.TaskTypeSD, GPUName: "A100", GPUVram: 40, ModelName: "small", DType: "float16", MinVRAMRequirement: 8, MaxVRAMRequirement: 12, SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 100.0 / (512 * 512), SDSuccessSamples: 10},
-		{TaskType: models.TaskTypeSD, GPUName: "A100", GPUVram: 40, ModelName: "large", DType: "float16", MinVRAMRequirement: 20, MaxVRAMRequirement: 24, SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 20.0 / (512 * 512), SDSuccessSamples: 10},
+		{TaskType: models.TaskTypeSD, GPUName: "A100", GPUVram: 40, ModelName: "small", DType: "float16", RequiredModelFilesHash: emptyFilesHash.Bytes(), MinVRAMRequirement: 8, MaxVRAMRequirement: 12, SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 100.0 / (512 * 512), SDSuccessSamples: 10},
+		{TaskType: models.TaskTypeSD, GPUName: "A100", GPUVram: 40, ModelName: "large", DType: "float16", RequiredModelFilesHash: emptyFilesHash.Bytes(), MinVRAMRequirement: 20, MaxVRAMRequirement: 24, SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: 20.0 / (512 * 512), SDSuccessSamples: 10},
 	} {
-		globalTaskPricing.records[keyFromRecord(record)] = &cachedGPUCalibration{record: record}
+		storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
 	}
-	globalTaskPricing.mu.Unlock()
 	task := &models.InferenceTask{TaskType: models.TaskTypeSD, TaskArgs: `{"base_model":"unknown","dtype":"float16","task_config":{"num_images_per_prompt":1,"image_width":512,"image_height":512,"steps":1}}`, MinVRAM: 18}
 	if err := ApplyTaskPricing(task); err != nil {
 		t.Fatalf("apply pricing: %v", err)
 	}
-	if math.Abs(task.EstimatedNodeSeconds-50) > 1e-9 {
-		t.Fatalf("estimated seconds = %v, want nearest interval estimate 50", task.EstimatedNodeSeconds)
+	cfg := config.GetConfig().Task.Pricing.Calibration
+	initialEstimate := cfg.InitialSDOverheadSeconds + cfg.InitialSecondsPerSDPixelStep*512*512
+	if math.Abs(task.EstimatedNodeSeconds-initialEstimate) > 1e-9 {
+		t.Fatalf("estimated seconds = %v, want initial %v", task.EstimatedNodeSeconds, initialEstimate)
 	}
 }
 
-func TestUnknownModelTimeoutUsesMaximumAtEqualDistance(t *testing.T) {
+func TestPricingAndTimeoutIsolateModelRevisions(t *testing.T) {
 	initTaskPricingTestStore(t)
-	globalTaskPricing.mu.Lock()
+	revA := models.Hash32{0xaa}
+	revB := models.Hash32{0xbb}
+	revAFilesHash := models.RequiredModelFilesHash([]models.Hash32{revA})
+	revBFilesHash := models.RequiredModelFilesHash([]models.Hash32{revB})
+
+	for _, item := range []struct {
+		filesHash models.Hash32
+		rate      float64
+	}{
+		{revAFilesHash, 10},
+		{revBFilesHash, 90},
+	} {
+		record := models.GPUExecutionCalibration{
+			TaskType:               models.TaskTypeSD,
+			GPUName:                "A100",
+			GPUVram:                40,
+			ModelName:              "model",
+			DType:                  "float16",
+			RequiredModelFilesHash: item.filesHash.Bytes(),
+			SDOverheadSeconds:      30,
+			SDFormulaVersion:       sdFormulaVersion,
+			SecondsPerSDPixelStep:  item.rate / (512 * 512),
+			SDSuccessSamples:       10,
+		}
+		storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
+	}
+
+	taskA := &models.InferenceTask{
+		TaskType:                models.TaskTypeSD,
+		TaskArgs:                testSDPricingTaskArgs,
+		MinVRAM:                 16,
+		RequiredModelFileHashes: models.EncodeHashList([]models.Hash32{revA}),
+	}
+	if err := ApplyTaskPricing(taskA); err != nil {
+		t.Fatalf("apply pricing for rev A: %v", err)
+	}
+	if math.Abs(taskA.EstimatedNodeSeconds-40) > 1e-9 {
+		t.Fatalf("rev A estimated seconds = %v, want 40", taskA.EstimatedNodeSeconds)
+	}
+
+	taskB := &models.InferenceTask{
+		TaskType:                models.TaskTypeSD,
+		TaskArgs:                testSDPricingTaskArgs,
+		MinVRAM:                 16,
+		RequiredModelFileHashes: models.EncodeHashList([]models.Hash32{revB}),
+	}
+	if err := ApplyTaskPricing(taskB); err != nil {
+		t.Fatalf("apply pricing for rev B: %v", err)
+	}
+	if math.Abs(taskB.EstimatedNodeSeconds-120) > 1e-9 {
+		t.Fatalf("rev B estimated seconds = %v, want 120", taskB.EstimatedNodeSeconds)
+	}
+
+	revC := models.Hash32{0xcc}
+	taskUnreadyRev := &models.InferenceTask{
+		TaskType:                models.TaskTypeSD,
+		TaskArgs:                testSDPricingTaskArgs,
+		MinVRAM:                 16,
+		RequiredModelFileHashes: models.EncodeHashList([]models.Hash32{revC}),
+	}
+	if err := ApplyTaskPricing(taskUnreadyRev); err != nil {
+		t.Fatalf("apply pricing for uncalibrated rev: %v", err)
+	}
+	cfg := config.GetConfig().Task.Pricing.Calibration
+	initialEstimate := cfg.InitialSDOverheadSeconds + cfg.InitialSecondsPerSDPixelStep*512*512
+	if math.Abs(taskUnreadyRev.EstimatedNodeSeconds-initialEstimate) > 1e-9 {
+		t.Fatalf("uncalibrated rev estimated seconds = %v, want initial %v", taskUnreadyRev.EstimatedNodeSeconds, initialEstimate)
+	}
+
+	descriptionB, err := DescribeExecutionTimeout(taskB, "A100", 40)
+	if err != nil {
+		t.Fatalf("describe timeout for rev B: %v", err)
+	}
+	if descriptionB.ColdStart || math.Abs(descriptionB.PredictedExecutionSeconds-120) > 1e-9 {
+		t.Fatalf("rev B timeout description = %+v, want ready prediction 120", descriptionB)
+	}
+}
+
+func TestUnknownModelTimeoutIgnoresOtherModelCalibration(t *testing.T) {
+	initTaskPricingTestStore(t)
 	for _, rate := range []float64{10, 100} {
 		record := models.GPUExecutionCalibration{
 			TaskType: models.TaskTypeSD, GPUName: "A100", GPUVram: 40,
@@ -1172,9 +1304,8 @@ func TestUnknownModelTimeoutUsesMaximumAtEqualDistance(t *testing.T) {
 			MinVRAMRequirement: 16, MaxVRAMRequirement: 16,
 			SDOverheadSeconds: 30, SDFormulaVersion: sdFormulaVersion, SecondsPerSDPixelStep: rate / (512 * 512), SDSuccessSamples: 10,
 		}
-		globalTaskPricing.records[keyFromRecord(record)] = &cachedGPUCalibration{record: record}
+		storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
 	}
-	globalTaskPricing.mu.Unlock()
 	units := uint64(512 * 512)
 	task := &models.InferenceTask{
 		TaskType: models.TaskTypeSD, ModelName: "unknown", DType: "float16",
@@ -1185,7 +1316,782 @@ func TestUnknownModelTimeoutUsesMaximumAtEqualDistance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("describe timeout: %v", err)
 	}
-	if description.ComputedTimeout != 260 || !description.FallbackUsed {
-		t.Fatalf("unexpected conservative fallback: %+v", description)
+	initialPrediction, err := computeEstimatedNodeSeconds(task, initialExecutionParameters(), false)
+	if err != nil {
+		t.Fatalf("compute initial prediction: %v", err)
 	}
+	if !description.ColdStart || math.Abs(description.PredictedExecutionSeconds-initialPrediction) > 1e-9 {
+		t.Fatalf("unknown model must use initial prediction %f, got %+v", initialPrediction, description)
+	}
+	minSeconds, maxSeconds, err := ExecutionTimeoutBounds(models.TaskTypeSD)
+	if err != nil {
+		t.Fatalf("execution timeout bounds: %v", err)
+	}
+	multiplier := config.GetConfig().Task.Timeout.Execution.TimeoutMultiplier
+	expected := math.Ceil(math.Min(math.Max(initialPrediction*multiplier, float64(minSeconds)), float64(maxSeconds)))
+	if float64(description.ComputedTimeout) != expected {
+		t.Fatalf("computed timeout = %d, want %f", description.ComputedTimeout, expected)
+	}
+}
+
+func TestExecutionTimeoutClampUsesTaskTypeBounds(t *testing.T) {
+	initTaskPricingTestStore(t)
+	config.GetConfig().Task.Timeout.Execution.SD = config.ExecutionTimeoutBoundsConfig{
+		MinExecutionTimeoutSeconds: 1000,
+		MaxExecutionTimeoutSeconds: 1200,
+	}
+	units := uint64(512 * 512)
+	task := &models.InferenceTask{TaskType: models.TaskTypeSD, SDUnits: &units}
+	description, err := DescribeExecutionTimeout(task, "A100", 40)
+	if err != nil {
+		t.Fatalf("describe timeout: %v", err)
+	}
+	if description.MinExecutionTimeoutSeconds != 1000 || description.MaxExecutionTimeoutSeconds != 1200 {
+		t.Fatalf("clamp bounds = %d..%d, want 1000..1200", description.MinExecutionTimeoutSeconds, description.MaxExecutionTimeoutSeconds)
+	}
+	if description.ComputedTimeout != 1000 {
+		t.Fatalf("computed timeout = %d, want SD min 1000", description.ComputedTimeout)
+	}
+}
+
+func TestExecutionTimeoutBoundsReturnsValuesForEachRelayOwnedType(t *testing.T) {
+	initServiceTestConfig(t)
+	execution := &config.GetConfig().Task.Timeout.Execution
+	execution.SD = config.ExecutionTimeoutBoundsConfig{MinExecutionTimeoutSeconds: 180, MaxExecutionTimeoutSeconds: 1200}
+	execution.LLM = config.ExecutionTimeoutBoundsConfig{MinExecutionTimeoutSeconds: 240, MaxExecutionTimeoutSeconds: 2400}
+	execution.Video = config.ExecutionTimeoutBoundsConfig{MinExecutionTimeoutSeconds: 600, MaxExecutionTimeoutSeconds: 3600}
+	for _, tc := range []struct {
+		taskType models.TaskType
+		min      uint64
+		max      uint64
+	}{
+		{models.TaskTypeSD, 180, 1200},
+		{models.TaskTypeLLM, 240, 2400},
+		{models.TaskTypeVideo, 600, 3600},
+	} {
+		minSeconds, maxSeconds, err := ExecutionTimeoutBounds(tc.taskType)
+		if err != nil {
+			t.Fatalf("bounds for task type %d: %v", tc.taskType, err)
+		}
+		if minSeconds != tc.min || maxSeconds != tc.max {
+			t.Fatalf("bounds for task type %d = %d..%d, want %d..%d", tc.taskType, minSeconds, maxSeconds, tc.min, tc.max)
+		}
+	}
+	if _, _, err := ExecutionTimeoutBounds(models.TaskTypeSDFTLora); err == nil {
+		t.Fatal("expected SDFT LoRA to have no relay-owned execution timeout bounds")
+	}
+}
+
+func seedSDTimeoutCalibration(gpuName string, gpuVram uint64, secondsPerPixelStep float64, samples uint64) {
+	record := models.GPUExecutionCalibration{
+		TaskType:               models.TaskTypeSD,
+		GPUName:                gpuName,
+		GPUVram:                gpuVram,
+		RequiredModelFilesHash: models.RequiredModelFilesHash(nil).Bytes(),
+		SDOverheadSeconds:      30,
+		SDFormulaVersion:       sdFormulaVersion,
+		SecondsPerSDPixelStep:  secondsPerPixelStep,
+		SDSuccessSamples:       samples,
+	}
+	storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
+}
+
+func TestDescribeExecutionTimeoutColdStartUsesInitialWithoutExactReadyRecord(t *testing.T) {
+	units := uint64(512 * 512)
+	fasterRate := 1.0 / float64(units)
+
+	testCases := []struct {
+		name string
+		seed func()
+	}{
+		{
+			name: "exact GPU record unready and other GPU unready",
+			seed: func() {
+				seedSDTimeoutCalibration("target", 40, 50.0/float64(units), 2)
+				seedSDTimeoutCalibration("other-unready", 40, 80.0/float64(units), 9)
+			},
+		},
+		{
+			name: "no exact GPU record and other GPU with the same VRAM ready",
+			seed: func() {
+				seedSDTimeoutCalibration("other", 40, fasterRate, 10)
+			},
+		},
+		{
+			name: "exact GPU record unready and other GPUs with the same VRAM ready",
+			seed: func() {
+				seedSDTimeoutCalibration("target", 40, 200.0/float64(units), 2)
+				seedSDTimeoutCalibration("other-a", 40, fasterRate, 10)
+				seedSDTimeoutCalibration("other-b", 40, 3.0/float64(units), 10)
+			},
+		},
+		{
+			name: "exact GPU name ready with a different VRAM",
+			seed: func() {
+				seedSDTimeoutCalibration("target", 80, fasterRate, 10)
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			initTaskPricingTestStore(t)
+			cfg := config.GetConfig().Task.Pricing.Calibration
+			initialPrediction := cfg.InitialSDOverheadSeconds + cfg.InitialSecondsPerSDPixelStep*float64(units)
+			tc.seed()
+			task := &models.InferenceTask{TaskType: models.TaskTypeSD, SDUnits: &units}
+			description, err := DescribeExecutionTimeout(task, "target", 40)
+			if err != nil {
+				t.Fatalf("describe timeout: %v", err)
+			}
+			if !description.ColdStart {
+				t.Fatal("expected cold-start description")
+			}
+			if math.Abs(description.PredictedExecutionSeconds-initialPrediction) > 1e-6 {
+				t.Fatalf("predicted seconds = %f, want initial %f", description.PredictedExecutionSeconds, initialPrediction)
+			}
+		})
+	}
+}
+
+func TestDescribeExecutionTimeoutReadyExactGPUIgnoresOtherGPURecords(t *testing.T) {
+	initTaskPricingTestStore(t)
+	units := uint64(512 * 512)
+	seedSDTimeoutCalibration("target", 40, 1.0/float64(units), 10)
+	seedSDTimeoutCalibration("slow", 40, 100.0/float64(units), 10)
+
+	task := &models.InferenceTask{TaskType: models.TaskTypeSD, SDUnits: &units}
+	description, err := DescribeExecutionTimeout(task, "target", 40)
+	if err != nil {
+		t.Fatalf("describe timeout: %v", err)
+	}
+	if description.ColdStart {
+		t.Fatal("ready exact GPU must not be reported as cold start")
+	}
+	if math.Abs(description.PredictedExecutionSeconds-31) > 1e-9 {
+		t.Fatalf("predicted seconds = %f, want exact GPU prediction 31", description.PredictedExecutionSeconds)
+	}
+}
+
+func TestDescribeExecutionTimeoutFittedPredictionUsesTypeMaxClamp(t *testing.T) {
+	initTaskPricingTestStore(t)
+	execution := &config.GetConfig().Task.Timeout.Execution
+	execution.SD = config.ExecutionTimeoutBoundsConfig{MinExecutionTimeoutSeconds: 60, MaxExecutionTimeoutSeconds: 200}
+	units := uint64(512 * 512)
+	seedSDTimeoutCalibration("target", 40, 100.0/float64(units), 10)
+
+	task := &models.InferenceTask{TaskType: models.TaskTypeSD, SDUnits: &units}
+	description, err := DescribeExecutionTimeout(task, "target", 40)
+	if err != nil {
+		t.Fatalf("describe timeout: %v", err)
+	}
+	expected := math.Ceil(math.Min(math.Max(130*execution.TimeoutMultiplier, 60), 200))
+	if float64(description.ComputedTimeout) != expected {
+		t.Fatalf("computed timeout = %d, want clamped %f", description.ComputedTimeout, expected)
+	}
+}
+
+func TestDescribeExecutionTimeoutAppliesEachTaskTypeBounds(t *testing.T) {
+	initTaskPricingTestStore(t)
+	execution := &config.GetConfig().Task.Timeout.Execution
+	execution.SD = config.ExecutionTimeoutBoundsConfig{MinExecutionTimeoutSeconds: 1000, MaxExecutionTimeoutSeconds: 1200}
+	execution.Video = config.ExecutionTimeoutBoundsConfig{MinExecutionTimeoutSeconds: 10, MaxExecutionTimeoutSeconds: 20}
+	cfg := config.GetConfig().Task.Pricing.Calibration
+	multiplier := execution.TimeoutMultiplier
+
+	sdUnits := uint64(512 * 512)
+	sdDescription, err := DescribeExecutionTimeout(&models.InferenceTask{TaskType: models.TaskTypeSD, SDUnits: &sdUnits}, "A100", 40)
+	if err != nil {
+		t.Fatalf("describe SD timeout: %v", err)
+	}
+	sdPrediction := cfg.InitialSDOverheadSeconds + cfg.InitialSecondsPerSDPixelStep*float64(sdUnits)
+	if expected := math.Ceil(math.Min(math.Max(sdPrediction*multiplier, 1000), 1200)); float64(sdDescription.ComputedTimeout) != expected {
+		t.Fatalf("SD computed timeout = %d, want %f", sdDescription.ComputedTimeout, expected)
+	}
+
+	videoUnits := uint64(1000000)
+	videoDescription, err := DescribeExecutionTimeout(&models.InferenceTask{TaskType: models.TaskTypeVideo, VideoUnits: &videoUnits}, "A100", 40)
+	if err != nil {
+		t.Fatalf("describe video timeout: %v", err)
+	}
+	videoPrediction := cfg.InitialVideoOverheadSeconds + cfg.InitialSecondsPerVideoUnit*float64(videoUnits)
+	if expected := math.Ceil(math.Min(math.Max(videoPrediction*multiplier, 10), 20)); float64(videoDescription.ComputedTimeout) != expected {
+		t.Fatalf("video computed timeout = %d, want %f", videoDescription.ComputedTimeout, expected)
+	}
+	if videoDescription.MinExecutionTimeoutSeconds != 10 || videoDescription.MaxExecutionTimeoutSeconds != 20 {
+		t.Fatalf("video bounds = %d..%d, want 10..20", videoDescription.MinExecutionTimeoutSeconds, videoDescription.MaxExecutionTimeoutSeconds)
+	}
+}
+
+func TestCleanupTaskExecutionGPUSnapshotsUsesLargestExecutionMax(t *testing.T) {
+	initTaskPricingTestStore(t)
+	execution := &config.GetConfig().Task.Timeout.Execution
+	execution.SD.MaxExecutionTimeoutSeconds = 100
+	execution.LLM.MaxExecutionTimeoutSeconds = 5000
+	execution.Video.MaxExecutionTimeoutSeconds = 3000
+	timeouts := config.GetConfig().Task.Timeout
+	window := time.Duration(5000+timeouts.AppValidationTimeoutSeconds+timeouts.ResultUploadTimeoutSeconds) * time.Second
+	now := time.Now()
+
+	storeTestSnapshot("stale", executionGPUSnapshot{
+		GPUName: "A100", GPUVram: 40, CapturedAt: now.Add(-(window + time.Second)),
+	})
+	storeTestSnapshot("within-llm-window", executionGPUSnapshot{
+		GPUName: "A100", GPUVram: 40, CapturedAt: now.Add(-(window - time.Minute)),
+	})
+
+	if removed := CleanupTaskExecutionGPUSnapshots(now); removed != 1 {
+		t.Fatalf("expected one stale snapshot removed, got %d", removed)
+	}
+	if _, _, ok := TaskExecutionGPUSnapshot("within-llm-window"); !ok {
+		t.Fatal("snapshot inside the LLM execution max window must be retained")
+	}
+}
+
+func TestAggregateIncrementalTransitionsUpdateStateAndMetrics(t *testing.T) {
+	initTaskPricingTestStore(t)
+	initial := initialExecutionParameters()
+	model := "stabilityai/stable-diffusion-xl-base-1.0"
+	recordA := sdTestRecord("A", 24, model, 20, 0.2, 10)
+	recordB := sdTestRecord("B", 24, model, 40, 0.4, 10)
+	modelKey := keyFromRecord(recordA).modelKey()
+	task := &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16", MinVRAM: 24}
+
+	commit := func(record models.GPUExecutionCalibration) {
+		t.Helper()
+		if err := commitTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record}); err != nil {
+			t.Fatalf("commit calibration %s: %v", record.GPUName, err)
+		}
+	}
+	expectAggregate := func(name string, overhead, rate float64, readyCount int) {
+		t.Helper()
+		parameters := mustPricingParameters(t, task)
+		requireNear(t, name+" state overhead", parameters.sdOverhead, overhead)
+		requireNear(t, name+" state rate", parameters.sdRate, rate)
+		labels := aggregateMetricLabels(modelKey, 24)
+		requireNear(t, name+" metric overhead", gaugeValue(t, metrics.TaskPricingSDOverheadSeconds.WithLabelValues(labels...)), overhead)
+		requireNear(t, name+" metric rate", gaugeValue(t, metrics.TaskPricingSecondsPerSDPixelStep.WithLabelValues(labels...)), rate)
+		if ready, _ := testGroupReadySummary(t, modelKey); ready != readyCount {
+			t.Fatalf("%s: readyCount = %d, want %d", name, ready, readyCount)
+		}
+	}
+
+	commit(recordA)
+	commit(recordB)
+	expectAggregate("both ready", 30, 0.3, 2)
+
+	recordA.SDOverheadSeconds, recordA.SecondsPerSDPixelStep = 60, 0.6
+	commit(recordA)
+	expectAggregate("ready to ready", 50, 0.5, 2)
+
+	recordA.SDSuccessSamples = 0
+	commit(recordA)
+	expectAggregate("ready to unready", 40, 0.4, 1)
+
+	recordA.SDSuccessSamples = 10
+	recordA.SDOverheadSeconds, recordA.SecondsPerSDPixelStep = 20, 0.2
+	commit(recordA)
+	expectAggregate("unready to ready", 30, 0.3, 2)
+
+	recordB.SDSuccessSamples = 0
+	commit(recordB)
+	recordA.SDSuccessSamples = 0
+	commit(recordA)
+	expectAggregate("last ready record removed", initial.sdOverhead, initial.sdRate, 0)
+	if count := testAggregateCount(); count != 1 {
+		t.Fatalf("aggregate key must be kept when readyCount is zero, got %d aggregates", count)
+	}
+	group := lookupGroup(modelKey)
+	group.stateMu.RLock()
+	zeroTotals := group.aggregates[24].totals
+	group.stateMu.RUnlock()
+	if zeroTotals != (executionParameters{}) {
+		t.Fatalf("totals must be reset when readyCount is zero, got %+v", zeroTotals)
+	}
+
+	recordB.SDSuccessSamples = 10
+	commit(recordB)
+	expectAggregate("ready again from zero", 40, 0.4, 1)
+}
+
+func TestCommitAffectsOnlyAggregatesWithinGPUVram(t *testing.T) {
+	initTaskPricingTestStore(t)
+	model := "stabilityai/stable-diffusion-xl-base-1.0"
+	recordA := sdTestRecord("A", 16, model, 10, 0.1, 10)
+	recordB := sdTestRecord("B", 40, model, 40, 0.4, 10)
+	for _, record := range []models.GPUExecutionCalibration{recordA, recordB} {
+		if err := commitTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record}); err != nil {
+			t.Fatalf("commit calibration: %v", err)
+		}
+	}
+	modelKey := keyFromRecord(recordA).modelKey()
+	mustPricingParameters(t, &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16", MinVRAM: 16})
+	mustPricingParameters(t, &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16", MinVRAM: 40})
+
+	recordC := sdTestRecord("C", 24, model, 100, 1.0, 10)
+	group := lookupGroup(modelKey)
+	group.stateMu.Lock()
+	affected, err := group.commitLocked(keyFromRecord(recordC).hardwareKey(), &cachedGPUCalibration{record: recordC})
+	group.stateMu.Unlock()
+	if err != nil {
+		t.Fatalf("commit calibration: %v", err)
+	}
+	if len(affected) != 1 || affected[0] != 16 {
+		t.Fatalf("affected aggregates = %v, want [16]", affected)
+	}
+
+	requireNear(t, "min_vram 16 mean overhead", mustPricingParameters(t, &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16", MinVRAM: 16}).sdOverhead, 50)
+	requireNear(t, "min_vram 40 mean overhead", mustPricingParameters(t, &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16", MinVRAM: 40}).sdOverhead, 40)
+}
+
+func TestAggregateRejectsReadyCountMismatch(t *testing.T) {
+	initTaskPricingTestStore(t)
+	var aggregate minVRAMAggregate
+	if err := aggregate.applyChange(models.TaskTypeSD, true, false, executionParameters{sdOverhead: 10}, executionParameters{}); err == nil {
+		t.Fatal("applyChange must reject removing from an empty aggregate")
+	}
+	if err := aggregate.applyChange(models.TaskTypeSD, true, true, executionParameters{sdOverhead: 10}, executionParameters{sdOverhead: 20}); err == nil {
+		t.Fatal("applyChange must reject updating an empty aggregate")
+	}
+	aggregate.readyCount = -1
+	if err := aggregate.applyChange(models.TaskTypeSD, false, true, executionParameters{}, executionParameters{sdOverhead: 20}); err == nil {
+		t.Fatal("applyChange must reject negative readyCount")
+	}
+
+	model := "stabilityai/stable-diffusion-xl-base-1.0"
+	record := sdTestRecord("A", 24, model, 20, 0.2, 10)
+	key := keyFromRecord(record)
+	if err := commitTestCalibration(key, &cachedGPUCalibration{record: record}); err != nil {
+		t.Fatalf("commit calibration: %v", err)
+	}
+	mustPricingParameters(t, &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16", MinVRAM: 24})
+
+	group := lookupGroup(key.modelKey())
+	group.stateMu.Lock()
+	group.aggregates[24].readyCount = 0
+	group.stateMu.Unlock()
+
+	updated := sdTestRecord("A", 24, model, 60, 0.6, 10)
+	if err := commitTestCalibration(key, &cachedGPUCalibration{record: updated}); err == nil {
+		t.Fatal("ready to ready commit must fail when the aggregate has no ready member")
+	}
+	unready := sdTestRecord("A", 24, model, 60, 0.6, 0)
+	if err := commitTestCalibration(key, &cachedGPUCalibration{record: unready}); err == nil {
+		t.Fatal("ready to unready commit must fail when the aggregate has no ready member")
+	}
+	if cached := testCalibration(t, key); cached.record.SDOverheadSeconds != 20 {
+		t.Fatalf("failed commit must not change the stored record, got overhead %v", cached.record.SDOverheadSeconds)
+	}
+
+	group.stateMu.Lock()
+	group.aggregates[24].readyCount = 1
+	group.readyCount = 0
+	group.stateMu.Unlock()
+	if err := commitTestCalibration(key, &cachedGPUCalibration{record: unready}); err == nil {
+		t.Fatal("ready commit must fail when the group readyCount is zero")
+	}
+}
+
+func TestAggregateIncrementalVideoAndLLMTransitions(t *testing.T) {
+	initTaskPricingTestStore(t)
+	initial := initialExecutionParameters()
+	filesHash := models.RequiredModelFilesHash(nil)
+
+	videoModel := "wan-ai/wan2.1-t2v-14b"
+	videoRecord := func(gpu string, overhead, rate float64, samples uint64) models.GPUExecutionCalibration {
+		return models.GPUExecutionCalibration{
+			TaskType: models.TaskTypeVideo, GPUName: gpu, GPUVram: 40,
+			ModelName: videoModel, DType: "bfloat16",
+			RequiredModelFilesHash: filesHash.Bytes(),
+			VideoOverheadSeconds:   overhead, SecondsPerVideoUnit: rate,
+			VideoFormulaVersion: videoFormulaVersion, VideoSuccessSamples: samples,
+		}
+	}
+	videoA := videoRecord("A100", 20, 0.001, 10)
+	videoB := videoRecord("H100", 40, 0.003, 10)
+	for _, r := range []models.GPUExecutionCalibration{videoA, videoB} {
+		if err := commitTestCalibration(keyFromRecord(r), &cachedGPUCalibration{record: r}); err != nil {
+			t.Fatalf("commit video calibration: %v", err)
+		}
+	}
+	videoTask := &models.InferenceTask{TaskType: models.TaskTypeVideo, ModelName: videoModel, DType: "bfloat16", MinVRAM: 24}
+	gotVideo := mustPricingParameters(t, videoTask)
+	requireNear(t, "video initial aggregate overhead", gotVideo.videoOverhead, 30)
+	requireNear(t, "video initial aggregate rate", gotVideo.videoRate, 0.002)
+
+	videoA = videoRecord("A100", 60, 0.005, 10)
+	if err := commitTestCalibration(keyFromRecord(videoA), &cachedGPUCalibration{record: videoA}); err != nil {
+		t.Fatalf("commit video update: %v", err)
+	}
+	videoLabels := aggregateMetricLabels(keyFromRecord(videoA).modelKey(), 24)
+	gotVideo = mustPricingParameters(t, videoTask)
+	requireNear(t, "video updated overhead", gotVideo.videoOverhead, 50)
+	requireNear(t, "video updated rate", gotVideo.videoRate, 0.004)
+	requireNear(t, "video metric overhead", gaugeValue(t, metrics.TaskPricingVideoOverheadSeconds.WithLabelValues(videoLabels...)), 50)
+	requireNear(t, "video metric rate", gaugeValue(t, metrics.TaskPricingSecondsPerVideoUnit.WithLabelValues(videoLabels...)), 0.004)
+
+	videoA.VideoSuccessSamples = 0
+	videoB.VideoSuccessSamples = 0
+	for _, r := range []models.GPUExecutionCalibration{videoA, videoB} {
+		if err := commitTestCalibration(keyFromRecord(r), &cachedGPUCalibration{record: r}); err != nil {
+			t.Fatalf("commit video unready: %v", err)
+		}
+	}
+	gotVideo = mustPricingParameters(t, videoTask)
+	requireNear(t, "video zero ready overhead", gotVideo.videoOverhead, initial.videoOverhead)
+	requireNear(t, "video zero ready metric overhead", gaugeValue(t, metrics.TaskPricingVideoOverheadSeconds.WithLabelValues(videoLabels...)), initial.videoOverhead)
+
+	llmModel := "qwen/qwen3.6-7b"
+	llmRecord := func(gpu string, constant, out float64, samples uint64) models.GPUExecutionCalibration {
+		return models.GPUExecutionCalibration{
+			TaskType: models.TaskTypeLLM, GPUName: gpu, GPUVram: 40,
+			ModelName: llmModel, DType: "bfloat16",
+			RequiredModelFilesHash:   filesHash.Bytes(),
+			LLMConstantSeconds:       constant,
+			LLMSecondsPerInputByte:   0.0002,
+			LLMSecondsPerOutputToken: out,
+			LLMModelSwitchSeconds:    50,
+			LLMSecondsPerImage:       4,
+			LLMSecondsPerMegapixel:   8,
+			LLMFormulaVersion:        llmFormulaVersion,
+			LLMSuccessSamples:        samples,
+		}
+	}
+	llmA := llmRecord("A100", 10, 0.1, 10)
+	llmB := llmRecord("H100", 30, 0.3, 10)
+	for _, r := range []models.GPUExecutionCalibration{llmA, llmB} {
+		if err := commitTestCalibration(keyFromRecord(r), &cachedGPUCalibration{record: r}); err != nil {
+			t.Fatalf("commit llm calibration: %v", err)
+		}
+	}
+	llmTask := &models.InferenceTask{TaskType: models.TaskTypeLLM, ModelName: llmModel, DType: "bfloat16", MinVRAM: 24}
+	gotLLM := mustPricingParameters(t, llmTask)
+	requireNear(t, "llm aggregate constant", gotLLM.llm.constantSeconds, 20)
+	requireNear(t, "llm aggregate output", gotLLM.llm.secondsPerOutputToken, 0.2)
+
+	llmA = llmRecord("A100", 50, 0.5, 10)
+	if err := commitTestCalibration(keyFromRecord(llmA), &cachedGPUCalibration{record: llmA}); err != nil {
+		t.Fatalf("commit llm update: %v", err)
+	}
+	llmLabels := aggregateMetricLabels(keyFromRecord(llmA).modelKey(), 24)
+	gotLLM = mustPricingParameters(t, llmTask)
+	requireNear(t, "llm updated constant", gotLLM.llm.constantSeconds, 40)
+	requireNear(t, "llm updated output", gotLLM.llm.secondsPerOutputToken, 0.4)
+	requireNear(t, "llm metric constant", gaugeValue(t, metrics.TaskPricingLLMCoefficient.WithLabelValues(append([]string{"constant"}, llmLabels...)...)), 40)
+	requireNear(t, "llm metric output", gaugeValue(t, metrics.TaskPricingLLMCoefficient.WithLabelValues(append([]string{"output"}, llmLabels...)...)), 0.4)
+}
+
+func TestCommitIsolatesOtherModelConfigurations(t *testing.T) {
+	initTaskPricingTestStore(t)
+	recordA := sdTestRecord("A100", 40, "org/model-a", 20, 0.2, 10)
+	recordB := sdTestRecord("A100", 40, "org/model-b", 30, 0.3, 10)
+	for _, r := range []models.GPUExecutionCalibration{recordA, recordB} {
+		if err := commitTestCalibration(keyFromRecord(r), &cachedGPUCalibration{record: r}); err != nil {
+			t.Fatalf("commit calibration: %v", err)
+		}
+	}
+	taskA := &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: "org/model-a", DType: "bfloat16", MinVRAM: 24}
+	taskB := &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: "org/model-b", DType: "bfloat16", MinVRAM: 24}
+	mustPricingParameters(t, taskA)
+	mustPricingParameters(t, taskB)
+
+	recordB.SDOverheadSeconds, recordB.SecondsPerSDPixelStep = 90, 0.9
+	if err := commitTestCalibration(keyFromRecord(recordB), &cachedGPUCalibration{record: recordB}); err != nil {
+		t.Fatalf("commit model-b update: %v", err)
+	}
+
+	gotA := mustPricingParameters(t, taskA)
+	requireNear(t, "model-a state overhead", gotA.sdOverhead, 20)
+	requireNear(t, "model-a state rate", gotA.sdRate, 0.2)
+	labelsA := aggregateMetricLabels(keyFromRecord(recordA).modelKey(), 24)
+	requireNear(t, "model-a metric overhead", gaugeValue(t, metrics.TaskPricingSDOverheadSeconds.WithLabelValues(labelsA...)), 20)
+	requireNear(t, "model-a metric rate", gaugeValue(t, metrics.TaskPricingSecondsPerSDPixelStep.WithLabelValues(labelsA...)), 0.2)
+}
+
+func TestGPUMetricLabelChangeDeletesPreviousSeries(t *testing.T) {
+	initTaskPricingTestStore(t)
+	model := "stabilityai/stable-diffusion-xl-base-1.0"
+	record := sdTestRecord("A", 24, model, 20, 0.2, 10)
+	record.MinVRAMRequirement, record.MaxVRAMRequirement = 8, 24
+	key := keyFromRecord(record)
+	if err := commitTestCalibration(key, &cachedGPUCalibration{record: record}); err != nil {
+		t.Fatalf("commit calibration: %v", err)
+	}
+
+	record.MaxVRAMRequirement = 32
+	if err := commitTestCalibration(key, &cachedGPUCalibration{record: record}); err != nil {
+		t.Fatalf("commit calibration: %v", err)
+	}
+
+	checks := []struct {
+		name      string
+		collector prometheus.Collector
+		want      int
+	}{
+		{"sd overhead", metrics.GPUExecutionSDOverheadSeconds, 1},
+		{"sd rate", metrics.GPUExecutionSecondsPerSDPixelStep, 1},
+		{"video overhead", metrics.GPUExecutionVideoOverheadSeconds, 1},
+		{"video rate", metrics.GPUExecutionSecondsPerVideoUnit, 1},
+		{"llm coefficient", metrics.GPUExecutionLLMCoefficient, 6},
+		{"samples", metrics.GPUExecutionCalibrationSamples, 1},
+	}
+	for _, check := range checks {
+		if got := seriesCount(check.collector); got != check.want {
+			t.Fatalf("%s series count = %d, want %d", check.name, got, check.want)
+		}
+	}
+	requireNear(t, "current series overhead", gaugeValue(t, metrics.GPUExecutionSDOverheadSeconds.WithLabelValues(gpuMetricLabels(key.modelKey(), record)...)), 20)
+}
+
+func TestQueriesNotBlockedByCalibrationOrMetricLocks(t *testing.T) {
+	initTaskPricingTestStore(t)
+	model := "stabilityai/stable-diffusion-xl-base-1.0"
+	record := sdTestRecord("A", 24, model, 20, 0.2, 10)
+	key := keyFromRecord(record)
+	if err := commitTestCalibration(key, &cachedGPUCalibration{record: record}); err != nil {
+		t.Fatalf("commit calibration: %v", err)
+	}
+	task := &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16", MinVRAM: 24}
+	mustPricingParameters(t, task)
+
+	group := lookupGroup(key.modelKey())
+	group.calibrationMu.Lock()
+	group.metricsMu.Lock()
+	defer group.calibrationMu.Unlock()
+	defer group.metricsMu.Unlock()
+
+	type queryResult struct {
+		parameters executionParameters
+		err        error
+	}
+	results := make(chan queryResult, 1)
+	go func() {
+		parameters, err := getTaskPricingParameters(task)
+		results <- queryResult{parameters: parameters, err: err}
+	}()
+	select {
+	case result := <-results:
+		if result.err != nil {
+			t.Fatalf("query pricing parameters: %v", result.err)
+		}
+		requireNear(t, "aggregate overhead", result.parameters.sdOverhead, 20)
+	case <-time.After(5 * time.Second):
+		t.Fatal("aggregate query waited for the calibration or metrics lock")
+	}
+
+	if cached, ok := readyCalibration(key.modelKey(), key.hardwareKey()); !ok || cached.SDOverheadSeconds != 20 {
+		t.Fatalf("ready record query returned %+v, %v", cached, ok)
+	}
+}
+
+func TestConcurrentCalibrationsAndAggregateCreationMatchState(t *testing.T) {
+	initTaskPricingTestStore(t)
+	model := "stabilityai/stable-diffusion-xl-base-1.0"
+	gpus := []struct {
+		name string
+		vram uint64
+	}{{"A", 16}, {"B", 24}, {"C", 40}}
+	minVRAMs := []uint64{8, 16, 24, 32, 40}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for worker := 0; worker < 4; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				gpu := gpus[(worker+i)%len(gpus)]
+				samples := uint64(10)
+				if i%5 == 0 {
+					samples = 0
+				}
+				record := sdTestRecord(gpu.name, gpu.vram, model,
+					float64(10+(worker*100+i)%13), float64(1+(worker+i)%7)/10, samples)
+				if err := commitTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record}); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}(worker)
+	}
+	for reader := 0; reader < 2; reader++ {
+		wg.Add(1)
+		go func(reader int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				task := &models.InferenceTask{
+					TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16",
+					MinVRAM: minVRAMs[(reader+i)%len(minVRAMs)],
+				}
+				if _, err := getTaskPricingParameters(task); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}(reader)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent pricing: %v", err)
+	}
+
+	modelKey := sdTestModelKey(model)
+	group := lookupGroup(modelKey)
+	if group == nil {
+		t.Fatal("model calibration group not found")
+	}
+	group.stateMu.RLock()
+	defer group.stateMu.RUnlock()
+	for vramDemand, aggregate := range group.aggregates {
+		labels := aggregateMetricLabels(modelKey, vramDemand)
+		requireNear(t, fmt.Sprintf("aggregate %d overhead metric", vramDemand),
+			gaugeValue(t, metrics.TaskPricingSDOverheadSeconds.WithLabelValues(labels...)), aggregate.mean.sdOverhead)
+		requireNear(t, fmt.Sprintf("aggregate %d rate metric", vramDemand),
+			gaugeValue(t, metrics.TaskPricingSecondsPerSDPixelStep.WithLabelValues(labels...)), aggregate.mean.sdRate)
+	}
+	for _, cached := range group.byGPU {
+		labels := gpuMetricLabels(modelKey, cached.record)
+		requireNear(t, "gpu overhead metric", gaugeValue(t, metrics.GPUExecutionSDOverheadSeconds.WithLabelValues(labels...)), cached.record.SDOverheadSeconds)
+		requireNear(t, "gpu rate metric", gaugeValue(t, metrics.GPUExecutionSecondsPerSDPixelStep.WithLabelValues(labels...)), cached.record.SecondsPerSDPixelStep)
+	}
+}
+
+func TestConcurrentFullCalibrationPipelineMatchesStateAndMetrics(t *testing.T) {
+	initTaskPricingTestStore(t)
+	model := "stabilityai/stable-diffusion-xl-base-1.0"
+	gpus := []struct {
+		name string
+		vram uint64
+	}{{"A", 16}, {"B", 24}, {"C", 40}}
+	minVRAMs := []uint64{8, 16, 24, 32, 40}
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for worker := 0; worker < 4; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < 40; i++ {
+				gpu := gpus[(worker+i)%len(gpus)]
+				units := uint64(512*512) * uint64(1+(worker+i)%4)
+				minVRAM := minVRAMs[(worker+i)%len(minVRAMs)]
+				if minVRAM > gpu.vram {
+					minVRAM = gpu.vram
+				}
+				taskID := fmt.Sprintf("full-cal-%d-%d", worker, i)
+				CaptureTaskExecutionGPUSnapshot(taskID, gpu.name, gpu.vram)
+				task := &models.InferenceTask{
+					TaskIDCommitment: taskID,
+					TaskType:         models.TaskTypeSD,
+					Status:           models.TaskValidated,
+					ModelName:        model,
+					DType:            "bfloat16",
+					MinVRAM:          minVRAM,
+					SDUnits:          &units,
+					StartTime:        sql.NullTime{Time: start, Valid: true},
+					ScoreReadyTime:   sql.NullTime{Time: start.Add(time.Duration(25+(worker*17+i)%35) * time.Second), Valid: true},
+				}
+				if err := CalibrateValidatedSDTask(task); err != nil {
+					errs <- err
+					return
+				}
+				DeleteTaskExecutionGPUSnapshot(taskID)
+			}
+		}(worker)
+	}
+	for reader := 0; reader < 3; reader++ {
+		wg.Add(1)
+		go func(reader int) {
+			defer wg.Done()
+			baseUnits := uint64(512 * 512)
+			for i := 0; i < 120; i++ {
+				minVRAM := minVRAMs[(reader+i)%len(minVRAMs)]
+				task := &models.InferenceTask{
+					TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16",
+					MinVRAM: minVRAM, SDUnits: &baseUnits,
+				}
+				if _, err := getTaskPricingParameters(task); err != nil {
+					errs <- err
+					return
+				}
+				gpu := gpus[(reader+i)%len(gpus)]
+				if _, err := DescribeExecutionTimeout(task, gpu.name, gpu.vram); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}(reader)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent full calibration pipeline: %v", err)
+	}
+
+	modelKey := sdTestModelKey(model)
+	group := lookupGroup(modelKey)
+	if group == nil {
+		t.Fatal("model calibration group not found")
+	}
+	group.stateMu.RLock()
+	defer group.stateMu.RUnlock()
+	if got := seriesCount(metrics.GPUExecutionCalibrationSamples); got != len(group.byGPU) {
+		t.Fatalf("GPU sample series count = %d, want %d without stale dynamic VRAM series", got, len(group.byGPU))
+	}
+	for vramDemand, aggregate := range group.aggregates {
+		labels := aggregateMetricLabels(modelKey, vramDemand)
+		requireNear(t, fmt.Sprintf("aggregate %d overhead metric", vramDemand),
+			gaugeValue(t, metrics.TaskPricingSDOverheadSeconds.WithLabelValues(labels...)), aggregate.mean.sdOverhead)
+		requireNear(t, fmt.Sprintf("aggregate %d rate metric", vramDemand),
+			gaugeValue(t, metrics.TaskPricingSecondsPerSDPixelStep.WithLabelValues(labels...)), aggregate.mean.sdRate)
+	}
+	for _, cached := range group.byGPU {
+		labels := gpuMetricLabels(modelKey, cached.record)
+		requireNear(t, "gpu overhead metric", gaugeValue(t, metrics.GPUExecutionSDOverheadSeconds.WithLabelValues(labels...)), cached.record.SDOverheadSeconds)
+		requireNear(t, "gpu rate metric", gaugeValue(t, metrics.GPUExecutionSecondsPerSDPixelStep.WithLabelValues(labels...)), cached.record.SecondsPerSDPixelStep)
+		requireNear(t, "gpu samples metric", gaugeValue(t, metrics.GPUExecutionCalibrationSamples.WithLabelValues(labels...)), float64(cached.record.SDSuccessSamples))
+	}
+}
+
+func TestIncrementalAggregateMatchesFullRecompute(t *testing.T) {
+	initTaskPricingTestStore(t)
+	model := "stabilityai/stable-diffusion-xl-base-1.0"
+	gpus := []struct {
+		name string
+		vram uint64
+	}{{"A", 24}, {"B", 32}, {"C", 48}}
+	for _, gpu := range gpus {
+		record := sdTestRecord(gpu.name, gpu.vram, model, 10, 0.1, 10)
+		if err := commitTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record}); err != nil {
+			t.Fatalf("commit calibration: %v", err)
+		}
+	}
+	modelKey := sdTestModelKey(model)
+	mustPricingParameters(t, &models.InferenceTask{TaskType: models.TaskTypeSD, ModelName: model, DType: "bfloat16", MinVRAM: 24})
+
+	for i := 0; i < 1000; i++ {
+		gpu := gpus[i%len(gpus)]
+		record := sdTestRecord(gpu.name, gpu.vram, model, float64(10+i%17)*1.37, float64(1+i%11)*0.0137, 10)
+		if err := commitTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record}); err != nil {
+			t.Fatalf("commit calibration: %v", err)
+		}
+	}
+
+	group := lookupGroup(modelKey)
+	group.stateMu.RLock()
+	var overheadSum, rateSum float64
+	count := 0
+	for hw, cached := range group.byGPU {
+		if hw.vram >= 24 && calibrationReady(&cached.record, models.TaskTypeSD) {
+			overheadSum += cached.record.SDOverheadSeconds
+			rateSum += cached.record.SecondsPerSDPixelStep
+			count++
+		}
+	}
+	mean := group.aggregates[24].mean
+	group.stateMu.RUnlock()
+
+	requireNear(t, "full recompute overhead", mean.sdOverhead, overheadSum/float64(count))
+	requireNear(t, "full recompute rate", mean.sdRate, rateSum/float64(count))
 }

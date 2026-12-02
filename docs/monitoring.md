@@ -67,25 +67,27 @@ Relay MUST expose these in-memory execution parameter metrics:
 
 | Metric | Labels | Base-unit value |
 |---|---|---|
-| `relay_task_pricing_sd_overhead_seconds` | `model_name`, `dtype`, `quantization_config_hash`, `vram_demand` | Aggregate SD overhead seconds for an initialized unpinned pricing key |
-| `relay_task_pricing_seconds_per_sd_pixel_step` | `model_name`, `dtype`, `quantization_config_hash`, `vram_demand` | Aggregate SD seconds per pixel-step for an initialized unpinned pricing key |
-| `relay_task_pricing_video_overhead_seconds` | `model_name`, `dtype`, `quantization_config_hash`, `vram_demand` | Aggregate video overhead seconds for an initialized unpinned pricing key |
-| `relay_task_pricing_seconds_per_video_unit` | `model_name`, `dtype`, `quantization_config_hash`, `vram_demand` | Aggregate video seconds per pixel-frame-step unit for an initialized unpinned pricing key |
-| `relay_task_pricing_llm_coefficient` | `coefficient`, `model_name`, `dtype`, `quantization_config_hash`, `vram_demand` | Aggregate LLM coefficient; `coefficient` MUST be `constant`, `text_input`, `output`, `model_switch`, `image_count`, or `image_megapixel` |
-| `relay_gpu_execution_sd_overhead_seconds` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | SD overhead seconds for one calibration key |
-| `relay_gpu_execution_seconds_per_sd_pixel_step` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | SD seconds per pixel-step for one calibration key |
-| `relay_gpu_execution_video_overhead_seconds` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | Video overhead seconds for one calibration key |
-| `relay_gpu_execution_seconds_per_video_unit` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | Video seconds per pixel-frame-step unit for one calibration key |
-| `relay_gpu_execution_llm_coefficient` | `coefficient`, `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | LLM coefficient for one calibration key |
-| `relay_gpu_execution_calibration_samples` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | Cumulative successful samples for one calibration key |
+| `relay_task_pricing_sd_overhead_seconds` | `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `vram_demand` | Aggregate SD overhead seconds for an initialized aggregate pricing key |
+| `relay_task_pricing_seconds_per_sd_pixel_step` | `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `vram_demand` | Aggregate SD seconds per pixel-step for an initialized aggregate pricing key |
+| `relay_task_pricing_video_overhead_seconds` | `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `vram_demand` | Aggregate video overhead seconds for an initialized aggregate pricing key |
+| `relay_task_pricing_seconds_per_video_unit` | `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `vram_demand` | Aggregate video seconds per pixel-frame-step unit for an initialized aggregate pricing key |
+| `relay_task_pricing_llm_coefficient` | `coefficient`, `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `vram_demand` | Aggregate LLM coefficient; `coefficient` MUST be `constant`, `text_input`, `output`, `model_switch`, `image_count`, or `image_megapixel` |
+| `relay_gpu_execution_sd_overhead_seconds` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | SD overhead seconds for one calibration key |
+| `relay_gpu_execution_seconds_per_sd_pixel_step` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | SD seconds per pixel-step for one calibration key |
+| `relay_gpu_execution_video_overhead_seconds` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | Video overhead seconds for one calibration key |
+| `relay_gpu_execution_seconds_per_video_unit` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | Video seconds per pixel-frame-step unit for one calibration key |
+| `relay_gpu_execution_llm_coefficient` | `coefficient`, `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | LLM coefficient for one calibration key |
+| `relay_gpu_execution_calibration_samples` | `task_type`, `gpu_name`, `gpu_vram`, `model_name`, `dtype`, `required_model_files_hash`, `quantization_config_hash`, `min_vram_requirement`, `max_vram_requirement` | Cumulative successful samples for one calibration key |
 
 The LLM `constant` coefficient MUST use seconds, `text_input` MUST use seconds per input byte, `output` MUST use seconds per output token, `model_switch` MUST use seconds per switch, `image_count` MUST use seconds per image, and `image_megapixel` MUST use seconds per megapixel. Sample count MUST NOT be used as a cross-GPU aggregation weight.
 
 Prometheus output MUST remain in these base units. Grafana MUST multiply the LLM text input and output coefficients by `5000` and label them seconds per 5,000 input bytes and seconds per 5,000 output tokens. Grafana MUST display model switch, image count, and image megapixel coefficients without unit conversion. Grafana MUST display the SD and video overhead coefficients in seconds without unit conversion. Grafana MUST multiply the SD pixel-step coefficient by `512 * 512` and label it seconds per 512×512 image-step. Grafana MUST multiply the video unit coefficient by `832 * 480` and label it seconds per 832×480 frame-step.
 
-The `quantization_config_hash` label MUST be the lowercase hexadecimal encoding of the 32-byte `QuantizationConfigHash`.
+The `required_model_files_hash` label MUST be the lowercase hexadecimal encoding of the 32-byte `RequiredModelFilesHash`. The `quantization_config_hash` label MUST be the lowercase hexadecimal encoding of the 32-byte `QuantizationConfigHash`.
 
-GPU parameter grouping MUST use the complete model execution calibration key. The VRAM interval labels MUST identify the fallback range represented by each series. Model architecture, scheduler, and auxiliary models MUST NOT be metric dimensions.
+An aggregate pricing key is initialized only when at least one ready record qualifies for it. An initialized aggregate pricing key whose ready record count becomes zero MUST remain exposed with the configured `initial` parameters. Aggregate metrics MUST NOT expose series for a key that has never been initialized.
+
+GPU parameter grouping MUST use the complete model execution calibration key. `min_vram_requirement` and `max_vram_requirement` MUST expose the minimum and maximum task `MinVRAM` observed across valid samples on each series. When either label of a GPU record changes, Relay MUST remove every series of the previous label set before publishing the new series. Model architecture, scheduler, and auxiliary models MUST NOT be metric dimensions.
 
 The average candidate pool size for a task class is the PromQL expression `rate(relay_node_selection_candidates_sum[5m]) / rate(relay_node_selection_candidates_count[5m])` grouped by labels; Relay MUST NOT compute averages itself.
 

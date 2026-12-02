@@ -32,7 +32,7 @@ func ValidateTaskArgsJsonStr(jsonStr string, taskType TaskType) (validationError
 
 func validateSDTaskArgs(jsonStr string) (validationError, err error) {
 	if sdInferenceTaskSchema == nil {
-		schemaJson := config.GetConfig().TaskSchema.StableDiffusionInference
+		schemaJson := config.GetConfig().Task.Schema.StableDiffusionInference
 
 		if !isValidUrl(schemaJson) {
 			return nil, errors.New("invalid URL for task json schema")
@@ -55,7 +55,7 @@ func validateSDTaskArgs(jsonStr string) (validationError, err error) {
 
 func validateGPTTaskArgs(jsonStr string) (validationError, err error) {
 	if gptInferenceTaskSchema == nil {
-		schemaJson := config.GetConfig().TaskSchema.GPTInference
+		schemaJson := config.GetConfig().Task.Schema.GPTInference
 
 		if !isValidUrl(schemaJson) {
 			return nil, errors.New("invalid URL for task json schema")
@@ -78,7 +78,7 @@ func validateGPTTaskArgs(jsonStr string) (validationError, err error) {
 
 func validateSDFinetuneLoraTaskArgs(jsonStr string) (validationError, err error) {
 	if sdFinetuneLoraTaskSchema == nil {
-		schemaJson := config.GetConfig().TaskSchema.StableDiffusionFinetuneLora
+		schemaJson := config.GetConfig().Task.Schema.StableDiffusionFinetuneLora
 
 		if !isValidUrl(schemaJson) {
 			return nil, errors.New("invalid URL for task json schema")
@@ -100,7 +100,7 @@ func validateSDFinetuneLoraTaskArgs(jsonStr string) (validationError, err error)
 
 func validateVideoTaskArgs(jsonStr string) (validationError, err error) {
 	if videoInferenceTaskSchema == nil {
-		schemaJson := config.GetConfig().TaskSchema.VideoInference
+		schemaJson := config.GetConfig().Task.Schema.VideoInference
 
 		if !isValidUrl(schemaJson) {
 			return nil, errors.New("invalid URL for task json schema")

@@ -2,6 +2,7 @@ package nodes
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crynux_relay/config"
 	"crynux_relay/models"
 	"crynux_relay/service"
@@ -40,49 +41,67 @@ func initNodeCapabilitiesAPITest(t *testing.T) {
 		"network_flops:\n" +
 		"  gpu_flops_file: \"config/gpu_flops.json\"\n" +
 		"task:\n" +
-		"  passive_slash_mode: true\n" +
-		"  video_distance_mean_threshold: 10\n" +
-		"  video_distance_max_threshold: 20\n" +
-		"  video_audio_distance_threshold: 16\n" +
-		"  video_upload_audio_distance_threshold: 2\n" +
-		"  history_cleanup_batch_size: 2000\n" +
-		"  batch_create_max_items: 100\n" +
-		"  batch_status_max_items: 500\n" +
-		"  batch_validate_max_items: 100\n" +
-		"  batch_abort_max_items: 100\n" +
 		"  result_max_uncompressed_bytes: 1073741824\n" +
-		"  timeout_query_batch_size: 100\n" +
+		"  validation:\n" +
+		"    video_distance_mean_threshold: 10\n" +
+		"    video_distance_max_threshold: 20\n" +
+		"    video_audio_distance_threshold: 16\n" +
+		"    video_upload_audio_distance_threshold: 2\n" +
+		"    passive_slash_mode: true\n" +
+		"  history:\n" +
+		"    history_cleanup_batch_size: 2000\n" +
+		"  batch:\n" +
+		"    batch_create_max_items: 100\n" +
+		"    batch_status_max_items: 500\n" +
+		"    batch_validate_max_items: 100\n" +
+		"    batch_abort_max_items: 100\n" +
+		"  matching:\n" +
+		"    batch_size: 100\n" +
+		"    tick_interval_seconds: 2\n" +
+		"  schema:\n" +
+		"    stable_diffusion_inference: \"https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/image-task.json\"\n" +
+		"    gpt_inference: \"https://raw.githubusercontent.com/crynux-network/gpt-task/main/schema/gpt-inference-task.json\"\n" +
+		"    stable_diffusion_finetune_lora: \"https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/stable-diffusion-finetune-lora-task.json\"\n" +
+		"    video_inference: \"https://raw.githubusercontent.com/crynux-network/stable-diffusion-task/main/schema/video-task.json\"\n" +
+		"  pricing:\n" +
+		"    base_vram: 8\n" +
+		"    default_llm_max_new_tokens: 256\n" +
+		"    queued_task_priority_snapshot_interval_seconds: 300\n" +
+		"    calibration:\n" +
+		"      initial_sd_overhead_seconds: 30\n" +
+		"      initial_seconds_per_sd_pixel_step: 0.00003814697265625\n" +
+		"      initial_video_overhead_seconds: 30\n" +
+		"      initial_seconds_per_video_unit: 0.000001\n" +
+		"      initial_llm_constant_seconds: 30\n" +
+		"      initial_llm_seconds_per_input_byte: 0.0001\n" +
+		"      initial_llm_seconds_per_output_token: 0.1\n" +
+		"      initial_llm_model_switch_seconds: 120\n" +
+		"      initial_llm_seconds_per_image: 10\n" +
+		"      initial_llm_seconds_per_megapixel: 5\n" +
+		"      calibration_alpha: 0.1\n" +
+		"      calibration_regularization: 0.000000001\n" +
+		"      calibration_max_positive_residual_multiple: 3\n" +
+		"      calibration_warmup_success_samples: 10\n" +
+		"      calibration_flush_interval_seconds: 3600\n" +
+		"  timeout:\n" +
+		"    default_queue_timeout_seconds: 21600\n" +
+		"    max_queue_timeout_seconds: 259200\n" +
+		"    app_validation_timeout_seconds: 600\n" +
+		"    result_upload_timeout_seconds: 600\n" +
+		"    scan_batch_size: 100\n" +
+		"    execution:\n" +
+		"      timeout_multiplier: 2\n" +
+		"      sd:\n" +
+		"        min_execution_timeout_seconds: 60\n" +
+		"        max_execution_timeout_seconds: 7200\n" +
+		"      llm:\n" +
+		"        min_execution_timeout_seconds: 60\n" +
+		"        max_execution_timeout_seconds: 7200\n" +
+		"      video:\n" +
+		"        min_execution_timeout_seconds: 60\n" +
+		"        max_execution_timeout_seconds: 7200\n" +
 		"staking_score:\n" +
 		"  locked_emission_coefficient: 1.0\n" +
-		"task_pricing:\n" +
-		"  initial_sd_overhead_seconds: 30\n" +
-		"  initial_seconds_per_sd_pixel_step: 0.00003814697265625\n" +
-		"  initial_video_overhead_seconds: 30\n" +
-		"  initial_seconds_per_video_unit: 0.000001\n" +
-		"  initial_llm_constant_seconds: 30\n" +
-		"  initial_llm_seconds_per_input_byte: 0.0001\n" +
-		"  initial_llm_seconds_per_output_token: 0.1\n" +
-		"  initial_llm_model_switch_seconds: 120\n" +
-		"  initial_llm_seconds_per_image: 10\n" +
-		"  initial_llm_seconds_per_megapixel: 5\n" +
-		"  calibration_alpha: 0.1\n" +
-		"  calibration_regularization: 0.000000001\n" +
-		"  calibration_max_positive_residual_multiple: 3\n" +
-		"  calibration_warmup_success_samples: 10\n" +
-		"  calibration_flush_interval_seconds: 3600\n" +
-		"  default_llm_max_new_tokens: 256\n" +
-		"  base_vram: 8\n" +
-		"  default_queue_timeout_seconds: 21600\n" +
-		"  max_queue_timeout_seconds: 259200\n" +
-		"  app_validation_timeout_seconds: 600\n" +
-		"  result_upload_timeout_seconds: 600\n" +
-		"  timeout_multiplier: 2\n" +
-		"  min_execution_timeout_seconds: 60\n" +
-		"  max_execution_timeout_seconds: 7200\n" +
-		"  queued_task_priority_snapshot_interval_seconds: 300\n" +
-		"task_matching:\n" +
-		"  batch_size: 100\n" +
-		"  tick_interval_seconds: 2\n" +
 		"model_distribution:\n" +
 		"  controller_interval_seconds: 60\n" +
 		"  demand_window_seconds: 1800\n" +
@@ -139,19 +158,22 @@ func signedNodeCapabilitiesInput(t *testing.T) *NodeCapabilitiesInputWithSignatu
 	return signedNodeCapabilitiesInputWithFiles(t, []models.ModelFileEntry{testModelFileEntry("rev-1")})
 }
 
-func signedNodeCapabilitiesInputWithFiles(t *testing.T, modelFiles []models.ModelFileEntry) *NodeCapabilitiesInputWithSignature {
+func testNodePrivateKey(t *testing.T) *ecdsa.PrivateKey {
 	t.Helper()
 	privateKey, err := crypto.HexToECDSA(nodeCapabilitiesTestPrivateKey)
 	if err != nil {
 		t.Fatalf("failed to parse private key: %v", err)
 	}
-	input := NodeCapabilitiesInput{
-		Address:    crypto.PubkeyToAddress(privateKey.PublicKey).Hex(),
-		GPUName:    "RTX 4090+docker",
-		GPUVram:    24,
-		Version:    "2.1.0",
-		ModelFiles: modelFiles,
-	}
+	return privateKey
+}
+
+func testNodeAddress(t *testing.T) string {
+	t.Helper()
+	return crypto.PubkeyToAddress(testNodePrivateKey(t).PublicKey).Hex()
+}
+
+func signNodeTestInput(t *testing.T, input interface{}) (int64, string) {
+	t.Helper()
 	timestamp := time.Now().Unix()
 	data, err := json.Marshal(input)
 	if err != nil {
@@ -166,14 +188,27 @@ func signedNodeCapabilitiesInputWithFiles(t *testing.T, modelFiles []models.Mode
 		t.Fatalf("failed to marshal canonical input: %v", err)
 	}
 	hash := crypto.Keccak256Hash(append(data, []byte(strconv.FormatInt(timestamp, 10))...))
-	signature, err := crypto.Sign(hash.Bytes(), privateKey)
+	signature, err := crypto.Sign(hash.Bytes(), testNodePrivateKey(t))
 	if err != nil {
 		t.Fatalf("failed to sign input: %v", err)
 	}
+	return timestamp, hexutil.Encode(signature)
+}
+
+func signedNodeCapabilitiesInputWithFiles(t *testing.T, modelFiles []models.ModelFileEntry) *NodeCapabilitiesInputWithSignature {
+	t.Helper()
+	input := NodeCapabilitiesInput{
+		Address:    testNodeAddress(t),
+		GPUName:    "RTX 4090+docker",
+		GPUVram:    24,
+		Version:    "2.1.0",
+		ModelFiles: modelFiles,
+	}
+	timestamp, signature := signNodeTestInput(t, input)
 	return &NodeCapabilitiesInputWithSignature{
 		NodeCapabilitiesInput: input,
 		Timestamp:             timestamp,
-		Signature:             hexutil.Encode(signature),
+		Signature:             signature,
 	}
 }
 

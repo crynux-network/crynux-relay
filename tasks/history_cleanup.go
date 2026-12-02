@@ -18,13 +18,13 @@ func StartHistoryCleanup(ctx context.Context) {
 
 	run := func() {
 		conf := config.GetConfig()
-		retentionDays := conf.Task.HistoryRetentionDays
+		retentionDays := conf.Task.History.HistoryRetentionDays
 		if retentionDays == 0 {
 			return
 		}
 
 		cutoff := time.Now().UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
-		batchSize := conf.Task.HistoryCleanupBatchSize
+		batchSize := conf.Task.History.HistoryCleanupBatchSize
 		db := config.GetDB()
 
 		if err := service.CleanupTaskHistory(

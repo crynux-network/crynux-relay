@@ -28,8 +28,8 @@ func setupModelWhitelistInventoryTest(t *testing.T) (*gorm.DB, context.Context) 
 
 func enableModelWhitelist(t *testing.T) {
 	t.Helper()
-	config.GetConfig().Task.ModelWhitelistEnabled = true
-	t.Cleanup(func() { config.GetConfig().Task.ModelWhitelistEnabled = false })
+	config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = true
+	t.Cleanup(func() { config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = false })
 }
 
 func TestFilterWhitelistedModelFilesNormalizesCase(t *testing.T) {
@@ -220,9 +220,9 @@ func TestSetNodeInMemoryModelRejectsNonWhitelisted(t *testing.T) {
 	}
 
 	err := SetNodeInMemoryModel(ctx, db, node.Address, &NodeInMemoryModelReport{
-		CacheHash:      models.Hash32{1},
-		Files:          []models.ModelFile{testModelFile(t, "evil/pearl", "rev-1")},
-		CacheConfig:    []byte(`{}`),
+		CacheHash:   models.Hash32{1},
+		Files:       []models.ModelFile{testModelFile(t, "evil/pearl", "rev-1")},
+		CacheConfig: []byte(`{}`),
 	})
 	if !errors.Is(err, ErrModelNotWhitelisted) {
 		t.Fatalf("expected ErrModelNotWhitelisted, got %v", err)
@@ -241,9 +241,9 @@ func TestSetNodeInMemoryModelAllowsOrganizationWildcard(t *testing.T) {
 	}
 
 	if err := SetNodeInMemoryModel(ctx, db, node.Address, &NodeInMemoryModelReport{
-		CacheHash:      models.Hash32{2},
-		Files:          []models.ModelFile{testModelFile(t, "Qwen/Bar", "rev-1")},
-		CacheConfig:    []byte(`{}`),
+		CacheHash:   models.Hash32{2},
+		Files:       []models.ModelFile{testModelFile(t, "Qwen/Bar", "rev-1")},
+		CacheConfig: []byte(`{}`),
 	}); err != nil {
 		t.Fatalf("organization wildcard should allow in-memory report: %v", err)
 	}
@@ -391,7 +391,7 @@ func TestWhitelistAddDoesNotRestoreInventoryUntilSync(t *testing.T) {
 
 func TestModelWhitelistDisabledSkipsInventoryFilter(t *testing.T) {
 	db, ctx := setupModelWhitelistInventoryTest(t)
-	config.GetConfig().Task.ModelWhitelistEnabled = false
+	config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = false
 	node := models.Node{Address: "0xwl-disabled", Status: models.NodeStatusAvailable}
 	if err := db.Create(&node).Error; err != nil {
 		t.Fatalf("create node: %v", err)

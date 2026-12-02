@@ -32,20 +32,23 @@ func initSelectionPolicyTestConfig(t *testing.T, minCount uint64, whitelistEnabl
 		"network_flops:\n" +
 		"  gpu_flops_file: \"config/gpu_flops.json\"\n" +
 		"task:\n" +
-		"  minimum_node_name_number: " + strconv.FormatUint(minCount, 10) + "\n" +
-		"  node_name_whitelist_enabled: " + whitelistFlag + "\n" +
-		"  passive_slash_mode: true\n" +
-		"  video_distance_mean_threshold: 10\n" +
-		"  video_distance_max_threshold: 20\n" +
-		"  video_audio_distance_threshold: 16\n" +
-		"  video_upload_audio_distance_threshold: 2\n" +
-		"  history_cleanup_batch_size: 2000\n" +
-		"  batch_create_max_items: 100\n" +
-		"  batch_status_max_items: 500\n" +
-		"  batch_validate_max_items: 100\n" +
-		"  batch_abort_max_items: 100\n" +
 		"  result_max_uncompressed_bytes: 1073741824\n" +
-		"  timeout_query_batch_size: 100\n" +
+		"  whitelist:\n" +
+		"    node_name_whitelist_enabled: " + whitelistFlag + "\n" +
+		"    minimum_node_name_number: " + strconv.FormatUint(minCount, 10) + "\n" +
+		"  validation:\n" +
+		"    video_distance_mean_threshold: 10\n" +
+		"    video_distance_max_threshold: 20\n" +
+		"    video_audio_distance_threshold: 16\n" +
+		"    video_upload_audio_distance_threshold: 2\n" +
+		"    passive_slash_mode: true\n" +
+		"  history:\n" +
+		"    history_cleanup_batch_size: 2000\n" +
+		"  batch:\n" +
+		"    batch_create_max_items: 100\n" +
+		"    batch_status_max_items: 500\n" +
+		"    batch_validate_max_items: 100\n" +
+		"    batch_abort_max_items: 100\n" +
 		taskPricingMatchingTestConfigYAML +
 		"qos:\n" +
 		"  tracing_max_task_events: 50\n" +

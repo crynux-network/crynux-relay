@@ -43,8 +43,8 @@ type RequiredModelFileEntryConfig struct {
 // when their on-disk inventory does not already cover it, after join, after
 // capability synchronization, and once for online nodes at process startup.
 type RequiredModelsByVRAMConfig struct {
-	MinVRAM    uint64                        `mapstructure:"min_vram"`
-	TaskType   uint8                         `mapstructure:"task_type"`
+	MinVRAM    uint64                         `mapstructure:"min_vram"`
+	TaskType   uint8                          `mapstructure:"task_type"`
 	ModelFiles []RequiredModelFileEntryConfig `mapstructure:"model_files"`
 }
 
@@ -158,69 +158,15 @@ type AppConfig struct {
 	Blockchains             map[string]SystemBlockchainConfig       `mapstructure:"blockchains"`
 	DepositWithdrawNetworks map[string]DepositWithdrawNetworkConfig `mapstructure:"deposit_withdraw_networks"`
 
-	Task struct {
-		StakeAmount                       uint64  `mapstructure:"stake_amount" description:"stake amount, in ether unit"`
-		DistanceThreshold                 uint64  `mapstructure:"distance_threshold"`
-		VideoDistanceMeanThreshold        float64 `mapstructure:"video_distance_mean_threshold"`
-		VideoDistanceMaxThreshold         uint64  `mapstructure:"video_distance_max_threshold"`
-		VideoAudioDistanceThreshold       uint64  `mapstructure:"video_audio_distance_threshold"`
-		VideoUploadAudioDistanceThreshold *uint64 `mapstructure:"video_upload_audio_distance_threshold"`
-		TaskWhitelistEnabled              bool    `mapstructure:"task_whitelist_enabled"`
-		ModelWhitelistEnabled      bool   `mapstructure:"model_whitelist_enabled"`
-		MinimumNodeNameNumber      uint64 `mapstructure:"minimum_node_name_number"`
-		NodeNameWhitelistEnabled   bool   `mapstructure:"node_name_whitelist_enabled"`
-		PassiveSlashMode           *bool  `mapstructure:"passive_slash_mode"`
-		TaskTracingDurationDays    uint64 `mapstructure:"task_tracing_duration_days"`
-		HistoryRetentionDays       uint64 `mapstructure:"history_retention_days"`
-		HistoryCleanupBatchSize    int    `mapstructure:"history_cleanup_batch_size"`
-		BatchCreateMaxItems        int    `mapstructure:"batch_create_max_items"`
-		BatchStatusMaxItems        int    `mapstructure:"batch_status_max_items"`
-		BatchValidateMaxItems      int    `mapstructure:"batch_validate_max_items"`
-		BatchAbortMaxItems         int    `mapstructure:"batch_abort_max_items"`
-		ResultMaxUncompressedBytes int64  `mapstructure:"result_max_uncompressed_bytes"`
-		TimeoutQueryBatchSize      int    `mapstructure:"timeout_query_batch_size"`
-	} `mapstructure:"task"`
-
-	TaskPricing struct {
-		InitialSDOverheadSeconds                  float64 `mapstructure:"initial_sd_overhead_seconds"`
-		InitialSecondsPerSDPixelStep              float64 `mapstructure:"initial_seconds_per_sd_pixel_step"`
-		InitialVideoOverheadSeconds               float64 `mapstructure:"initial_video_overhead_seconds"`
-		InitialSecondsPerVideoUnit                float64 `mapstructure:"initial_seconds_per_video_unit"`
-		InitialLLMConstantSeconds                 float64 `mapstructure:"initial_llm_constant_seconds"`
-		InitialLLMSecondsPerInputByte             float64 `mapstructure:"initial_llm_seconds_per_input_byte"`
-		InitialLLMSecondsPerOutputToken           float64 `mapstructure:"initial_llm_seconds_per_output_token"`
-		InitialLLMModelSwitchSeconds              float64 `mapstructure:"initial_llm_model_switch_seconds"`
-		InitialLLMSecondsPerImage                 float64 `mapstructure:"initial_llm_seconds_per_image"`
-		InitialLLMSecondsPerMegapixel             float64 `mapstructure:"initial_llm_seconds_per_megapixel"`
-		CalibrationAlpha                          float64 `mapstructure:"calibration_alpha"`
-		CalibrationRegularization                 float64 `mapstructure:"calibration_regularization"`
-		CalibrationMaxPositiveResidualMultiple    float64 `mapstructure:"calibration_max_positive_residual_multiple"`
-		CalibrationWarmupSuccessSamples           uint64  `mapstructure:"calibration_warmup_success_samples"`
-		CalibrationFlushIntervalSeconds           uint64  `mapstructure:"calibration_flush_interval_seconds"`
-		DefaultLLMMaxNewTokens                    uint64  `mapstructure:"default_llm_max_new_tokens"`
-		BaseVRAM                                  uint64  `mapstructure:"base_vram"`
-		DefaultQueueTimeoutSeconds                uint64  `mapstructure:"default_queue_timeout_seconds"`
-		MaxQueueTimeoutSeconds                    uint64  `mapstructure:"max_queue_timeout_seconds"`
-		AppValidationTimeoutSeconds               uint64  `mapstructure:"app_validation_timeout_seconds"`
-		ResultUploadTimeoutSeconds                uint64  `mapstructure:"result_upload_timeout_seconds"`
-		TimeoutMultiplier                         float64 `mapstructure:"timeout_multiplier"`
-		MinExecutionTimeoutSeconds                uint64  `mapstructure:"min_execution_timeout_seconds"`
-		MaxExecutionTimeoutSeconds                uint64  `mapstructure:"max_execution_timeout_seconds"`
-		QueuedTaskPrioritySnapshotIntervalSeconds uint64  `mapstructure:"queued_task_priority_snapshot_interval_seconds"`
-	} `mapstructure:"task_pricing"`
-
-	TaskMatching struct {
-		BatchSize           int     `mapstructure:"batch_size"`
-		TickIntervalSeconds float64 `mapstructure:"tick_interval_seconds"`
-	} `mapstructure:"task_matching"`
+	Task TaskConfig `mapstructure:"task"`
 
 	ModelDistribution struct {
-		ControllerIntervalSeconds float64                     `mapstructure:"controller_interval_seconds"`
-		DemandWindowSeconds       float64                     `mapstructure:"demand_window_seconds"`
-		SafetyFactor              float64                     `mapstructure:"safety_factor"`
-		MinNodes                  int                         `mapstructure:"min_nodes"`
-		MaxNodes                  int                         `mapstructure:"max_nodes"`
-		DownloadTimeoutSeconds    float64                     `mapstructure:"download_timeout_seconds"`
+		ControllerIntervalSeconds float64                      `mapstructure:"controller_interval_seconds"`
+		DemandWindowSeconds       float64                      `mapstructure:"demand_window_seconds"`
+		SafetyFactor              float64                      `mapstructure:"safety_factor"`
+		MinNodes                  int                          `mapstructure:"min_nodes"`
+		MaxNodes                  int                          `mapstructure:"max_nodes"`
+		DownloadTimeoutSeconds    float64                      `mapstructure:"download_timeout_seconds"`
 		RequiredModelsByVRAM      []RequiredModelsByVRAMConfig `mapstructure:"required_models_by_vram"`
 	} `mapstructure:"model_distribution"`
 
@@ -229,13 +175,6 @@ type AppConfig struct {
 		TimeoutSeconds  float64 `mapstructure:"timeout_seconds"`
 		CacheTTLSeconds float64 `mapstructure:"cache_ttl_seconds"`
 	} `mapstructure:"huggingface"`
-
-	TaskSchema struct {
-		StableDiffusionInference    string `mapstructure:"stable_diffusion_inference"`
-		GPTInference                string `mapstructure:"gpt_inference"`
-		StableDiffusionFinetuneLora string `mapstructure:"stable_diffusion_finetune_lora"`
-		VideoInference              string `mapstructure:"video_inference"`
-	} `mapstructure:"task_schema"`
 
 	Stats struct {
 		InitStartTime string `mapstructure:"init_start_time"`

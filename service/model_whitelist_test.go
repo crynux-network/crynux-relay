@@ -308,8 +308,8 @@ func TestCreateTaskRejectsNonWhitelistedModel(t *testing.T) {
 	if err := InitModelWhitelistCache(ctx, db); err != nil {
 		t.Fatalf("init model whitelist: %v", err)
 	}
-	config.GetConfig().Task.ModelWhitelistEnabled = true
-	t.Cleanup(func() { config.GetConfig().Task.ModelWhitelistEnabled = false })
+	config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = true
+	t.Cleanup(func() { config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = false })
 
 	fee := big.NewInt(1_000_000_000)
 	task := &models.InferenceTask{
@@ -342,8 +342,8 @@ func TestCreateTaskAllowsWhitelistedModel(t *testing.T) {
 	if err := AddModelWhitelistName(ctx, db, "qwen/qwen3.5-9b"); err != nil {
 		t.Fatalf("add whitelist: %v", err)
 	}
-	config.GetConfig().Task.ModelWhitelistEnabled = true
-	t.Cleanup(func() { config.GetConfig().Task.ModelWhitelistEnabled = false })
+	config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = true
+	t.Cleanup(func() { config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = false })
 
 	creator := "0xcreator"
 	fee := big.NewInt(1_000_000_000)
@@ -393,7 +393,7 @@ func TestCreateTaskSkipsWhitelistWhenDisabled(t *testing.T) {
 	if err := InitModelWhitelistCache(ctx, db); err != nil {
 		t.Fatalf("init model whitelist: %v", err)
 	}
-	config.GetConfig().Task.ModelWhitelistEnabled = false
+	config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = false
 
 	creator := "0xcreator"
 	fee := big.NewInt(1_000_000_000)
@@ -437,8 +437,8 @@ func TestRunMatchingRoundAbortsNonWhitelistedComponent(t *testing.T) {
 	if err := AddModelWhitelistName(ctx, db, "qwen/qwen-image-2.1"); err != nil {
 		t.Fatalf("add base whitelist: %v", err)
 	}
-	config.GetConfig().Task.ModelWhitelistEnabled = true
-	t.Cleanup(func() { config.GetConfig().Task.ModelWhitelistEnabled = false })
+	config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = true
+	t.Cleanup(func() { config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = false })
 
 	creator := "0xcreator"
 	fee := big.NewInt(100)
@@ -502,8 +502,8 @@ func TestRunMatchingRoundAbortsNonWhitelistedModel(t *testing.T) {
 	if err := InitModelWhitelistCache(ctx, db); err != nil {
 		t.Fatalf("init model whitelist: %v", err)
 	}
-	config.GetConfig().Task.ModelWhitelistEnabled = true
-	t.Cleanup(func() { config.GetConfig().Task.ModelWhitelistEnabled = false })
+	config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = true
+	t.Cleanup(func() { config.GetConfig().Task.Whitelist.ModelWhitelistEnabled = false })
 
 	creator := "0xcreator"
 	fee := big.NewInt(100)

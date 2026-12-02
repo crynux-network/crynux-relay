@@ -168,6 +168,7 @@ func TestSetNodeStatusJoinDoesNotIncrementHealthRecovered(t *testing.T) {
 	})
 	getStakingInfo = func(ctx context.Context, address common.Address, network string) (bindings.NodeStakingStakingInfo, error) {
 		return bindings.NodeStakingStakingInfo{
+			Status:        1,
 			StakedBalance: big.NewInt(10),
 		}, nil
 	}

@@ -79,6 +79,9 @@ func InitConfig(configPath string) error {
 	if err := checkTaskPricingConfig(); err != nil {
 		return err
 	}
+	if err := checkTaskTimeoutConfig(); err != nil {
+		return err
+	}
 	if err := checkTaskMatchingConfig(); err != nil {
 		return err
 	}
@@ -223,135 +226,169 @@ func checkNetworkFLOPSConfig() error {
 }
 
 func checkTaskConfig() error {
-	if appConfig.Task.PassiveSlashMode == nil {
-		return errors.New("task.passive_slash_mode is not set")
+	task := appConfig.Task
+	if task.Validation.PassiveSlashMode == nil {
+		return errors.New("task.validation.passive_slash_mode is not set")
 	}
-	if appConfig.Task.VideoDistanceMeanThreshold <= 0 || appConfig.Task.VideoDistanceMeanThreshold > 64 {
-		return errors.New("task.video_distance_mean_threshold must be in (0, 64]")
+	validation := task.Validation
+	if validation.VideoDistanceMeanThreshold <= 0 || validation.VideoDistanceMeanThreshold > 64 {
+		return errors.New("task.validation.video_distance_mean_threshold must be in (0, 64]")
 	}
-	if appConfig.Task.VideoDistanceMaxThreshold == 0 || appConfig.Task.VideoDistanceMaxThreshold > 64 {
-		return errors.New("task.video_distance_max_threshold must be in [1, 64]")
+	if validation.VideoDistanceMaxThreshold == 0 || validation.VideoDistanceMaxThreshold > 64 {
+		return errors.New("task.validation.video_distance_max_threshold must be in [1, 64]")
 	}
-	if appConfig.Task.VideoAudioDistanceThreshold == 0 || appConfig.Task.VideoAudioDistanceThreshold > 64 {
-		return errors.New("task.video_audio_distance_threshold must be in [1, 64]")
+	if validation.VideoAudioDistanceThreshold == 0 || validation.VideoAudioDistanceThreshold > 64 {
+		return errors.New("task.validation.video_audio_distance_threshold must be in [1, 64]")
 	}
-	if appConfig.Task.VideoUploadAudioDistanceThreshold == nil || *appConfig.Task.VideoUploadAudioDistanceThreshold > 64 {
-		return errors.New("task.video_upload_audio_distance_threshold must be in [0, 64]")
+	if validation.VideoUploadAudioDistanceThreshold == nil || *validation.VideoUploadAudioDistanceThreshold > 64 {
+		return errors.New("task.validation.video_upload_audio_distance_threshold must be in [0, 64]")
 	}
-	if appConfig.Task.HistoryCleanupBatchSize <= 0 {
-		return errors.New("task.history_cleanup_batch_size is not set")
+	if task.History.HistoryCleanupBatchSize <= 0 {
+		return errors.New("task.history.history_cleanup_batch_size is not set")
 	}
-	if appConfig.Task.BatchCreateMaxItems <= 0 {
-		return errors.New("task.batch_create_max_items is not set")
+	if task.Batch.BatchCreateMaxItems <= 0 {
+		return errors.New("task.batch.batch_create_max_items is not set")
 	}
-	if appConfig.Task.BatchStatusMaxItems <= 0 {
-		return errors.New("task.batch_status_max_items is not set")
+	if task.Batch.BatchStatusMaxItems <= 0 {
+		return errors.New("task.batch.batch_status_max_items is not set")
 	}
-	if appConfig.Task.BatchValidateMaxItems <= 0 {
-		return errors.New("task.batch_validate_max_items is not set")
+	if task.Batch.BatchValidateMaxItems <= 0 {
+		return errors.New("task.batch.batch_validate_max_items is not set")
 	}
-	if appConfig.Task.BatchAbortMaxItems <= 0 {
-		return errors.New("task.batch_abort_max_items is not set")
+	if task.Batch.BatchAbortMaxItems <= 0 {
+		return errors.New("task.batch.batch_abort_max_items is not set")
 	}
-	if appConfig.Task.ResultMaxUncompressedBytes <= 0 {
+	if task.ResultMaxUncompressedBytes <= 0 {
 		return errors.New("task.result_max_uncompressed_bytes is not set")
 	}
-	if appConfig.Task.TimeoutQueryBatchSize <= 0 {
-		return errors.New("task.timeout_query_batch_size is not set")
+	if task.Schema.StableDiffusionInference == "" {
+		return errors.New("task.schema.stable_diffusion_inference is not set")
+	}
+	if task.Schema.GPTInference == "" {
+		return errors.New("task.schema.gpt_inference is not set")
+	}
+	if task.Schema.StableDiffusionFinetuneLora == "" {
+		return errors.New("task.schema.stable_diffusion_finetune_lora is not set")
+	}
+	if task.Schema.VideoInference == "" {
+		return errors.New("task.schema.video_inference is not set")
+	}
+	return nil
+}
+
+func checkTaskTimeoutConfig() error {
+	timeout := appConfig.Task.Timeout
+	if timeout.DefaultQueueTimeoutSeconds == 0 {
+		return errors.New("task.timeout.default_queue_timeout_seconds is not set")
+	}
+	if timeout.MaxQueueTimeoutSeconds == 0 {
+		return errors.New("task.timeout.max_queue_timeout_seconds is not set")
+	}
+	if timeout.MaxQueueTimeoutSeconds < timeout.DefaultQueueTimeoutSeconds {
+		return errors.New("task.timeout.max_queue_timeout_seconds must be at least default_queue_timeout_seconds")
+	}
+	if timeout.AppValidationTimeoutSeconds == 0 {
+		return errors.New("task.timeout.app_validation_timeout_seconds is not set")
+	}
+	if timeout.ResultUploadTimeoutSeconds == 0 {
+		return errors.New("task.timeout.result_upload_timeout_seconds is not set")
+	}
+	if timeout.ScanBatchSize <= 0 {
+		return errors.New("task.timeout.scan_batch_size is not set")
+	}
+	execution := timeout.Execution
+	if execution.TimeoutMultiplier <= 0 {
+		return errors.New("task.timeout.execution.timeout_multiplier is not set")
+	}
+	boundsByName := []struct {
+		name   string
+		bounds ExecutionTimeoutBoundsConfig
+	}{
+		{name: "sd", bounds: execution.SD},
+		{name: "llm", bounds: execution.LLM},
+		{name: "video", bounds: execution.Video},
+	}
+	for _, item := range boundsByName {
+		if item.bounds.MinExecutionTimeoutSeconds == 0 {
+			return fmt.Errorf("task.timeout.execution.%s.min_execution_timeout_seconds is not set", item.name)
+		}
+		if item.bounds.MaxExecutionTimeoutSeconds == 0 {
+			return fmt.Errorf("task.timeout.execution.%s.max_execution_timeout_seconds is not set", item.name)
+		}
+		if item.bounds.MaxExecutionTimeoutSeconds < item.bounds.MinExecutionTimeoutSeconds {
+			return fmt.Errorf("task.timeout.execution.%s.max_execution_timeout_seconds must be at least min_execution_timeout_seconds", item.name)
+		}
 	}
 	return nil
 }
 
 func checkTaskPricingConfig() error {
-	pricing := appConfig.TaskPricing
-	if pricing.InitialSDOverheadSeconds <= 0 {
-		return errors.New("task_pricing.initial_sd_overhead_seconds is not set")
+	pricing := appConfig.Task.Pricing
+	calibration := pricing.Calibration
+	if calibration.InitialSDOverheadSeconds <= 0 {
+		return errors.New("task.pricing.calibration.initial_sd_overhead_seconds is not set")
 	}
-	if pricing.InitialSecondsPerSDPixelStep <= 0 {
-		return errors.New("task_pricing.initial_seconds_per_sd_pixel_step is not set")
+	if calibration.InitialSecondsPerSDPixelStep <= 0 {
+		return errors.New("task.pricing.calibration.initial_seconds_per_sd_pixel_step is not set")
 	}
-	if pricing.InitialVideoOverheadSeconds <= 0 {
-		return errors.New("task_pricing.initial_video_overhead_seconds is not set")
+	if calibration.InitialVideoOverheadSeconds <= 0 {
+		return errors.New("task.pricing.calibration.initial_video_overhead_seconds is not set")
 	}
-	if pricing.InitialSecondsPerVideoUnit <= 0 {
-		return errors.New("task_pricing.initial_seconds_per_video_unit is not set")
+	if calibration.InitialSecondsPerVideoUnit <= 0 {
+		return errors.New("task.pricing.calibration.initial_seconds_per_video_unit is not set")
 	}
-	if pricing.InitialLLMConstantSeconds <= 0 {
-		return errors.New("task_pricing.initial_llm_constant_seconds is not set")
+	if calibration.InitialLLMConstantSeconds <= 0 {
+		return errors.New("task.pricing.calibration.initial_llm_constant_seconds is not set")
 	}
-	if pricing.InitialLLMSecondsPerInputByte <= 0 {
-		return errors.New("task_pricing.initial_llm_seconds_per_input_byte is not set")
+	if calibration.InitialLLMSecondsPerInputByte <= 0 {
+		return errors.New("task.pricing.calibration.initial_llm_seconds_per_input_byte is not set")
 	}
-	if pricing.InitialLLMSecondsPerOutputToken <= 0 {
-		return errors.New("task_pricing.initial_llm_seconds_per_output_token is not set")
+	if calibration.InitialLLMSecondsPerOutputToken <= 0 {
+		return errors.New("task.pricing.calibration.initial_llm_seconds_per_output_token is not set")
 	}
-	if pricing.InitialLLMModelSwitchSeconds <= 0 {
-		return errors.New("task_pricing.initial_llm_model_switch_seconds is not set")
+	if calibration.InitialLLMModelSwitchSeconds <= 0 {
+		return errors.New("task.pricing.calibration.initial_llm_model_switch_seconds is not set")
 	}
-	if pricing.InitialLLMSecondsPerImage <= 0 {
-		return errors.New("task_pricing.initial_llm_seconds_per_image is not set")
+	if calibration.InitialLLMSecondsPerImage <= 0 {
+		return errors.New("task.pricing.calibration.initial_llm_seconds_per_image is not set")
 	}
-	if pricing.InitialLLMSecondsPerMegapixel <= 0 {
-		return errors.New("task_pricing.initial_llm_seconds_per_megapixel is not set")
+	if calibration.InitialLLMSecondsPerMegapixel <= 0 {
+		return errors.New("task.pricing.calibration.initial_llm_seconds_per_megapixel is not set")
 	}
-	if pricing.CalibrationAlpha <= 0 || pricing.CalibrationAlpha >= 1 {
-		return errors.New("task_pricing.calibration_alpha must be in (0, 1)")
+	if calibration.CalibrationAlpha <= 0 || calibration.CalibrationAlpha >= 1 {
+		return errors.New("task.pricing.calibration.calibration_alpha must be in (0, 1)")
 	}
-	if pricing.CalibrationRegularization <= 0 {
-		return errors.New("task_pricing.calibration_regularization is not set")
+	if calibration.CalibrationRegularization <= 0 {
+		return errors.New("task.pricing.calibration.calibration_regularization is not set")
 	}
-	if pricing.CalibrationMaxPositiveResidualMultiple <= 0 {
-		return errors.New("task_pricing.calibration_max_positive_residual_multiple is not set")
+	if calibration.CalibrationMaxPositiveResidualMultiple <= 0 {
+		return errors.New("task.pricing.calibration.calibration_max_positive_residual_multiple is not set")
 	}
-	if pricing.CalibrationWarmupSuccessSamples < 3 {
-		return errors.New("task_pricing.calibration_warmup_success_samples must be at least 3")
+	if calibration.CalibrationWarmupSuccessSamples < 3 {
+		return errors.New("task.pricing.calibration.calibration_warmup_success_samples must be at least 3")
 	}
-	if pricing.CalibrationFlushIntervalSeconds == 0 {
-		return errors.New("task_pricing.calibration_flush_interval_seconds is not set")
+	if calibration.CalibrationFlushIntervalSeconds == 0 {
+		return errors.New("task.pricing.calibration.calibration_flush_interval_seconds is not set")
 	}
 	if pricing.DefaultLLMMaxNewTokens == 0 {
-		return errors.New("task_pricing.default_llm_max_new_tokens is not set")
+		return errors.New("task.pricing.default_llm_max_new_tokens is not set")
 	}
 	if pricing.BaseVRAM == 0 {
-		return errors.New("task_pricing.base_vram is not set")
-	}
-	if pricing.DefaultQueueTimeoutSeconds == 0 {
-		return errors.New("task_pricing.default_queue_timeout_seconds is not set")
-	}
-	if pricing.MaxQueueTimeoutSeconds == 0 {
-		return errors.New("task_pricing.max_queue_timeout_seconds is not set")
-	}
-	if pricing.MaxQueueTimeoutSeconds < pricing.DefaultQueueTimeoutSeconds {
-		return errors.New("task_pricing.max_queue_timeout_seconds must be at least default_queue_timeout_seconds")
-	}
-	if pricing.AppValidationTimeoutSeconds == 0 {
-		return errors.New("task_pricing.app_validation_timeout_seconds is not set")
-	}
-	if pricing.ResultUploadTimeoutSeconds == 0 {
-		return errors.New("task_pricing.result_upload_timeout_seconds is not set")
-	}
-	if pricing.TimeoutMultiplier <= 0 {
-		return errors.New("task_pricing.timeout_multiplier is not set")
-	}
-	if pricing.MinExecutionTimeoutSeconds == 0 {
-		return errors.New("task_pricing.min_execution_timeout_seconds is not set")
-	}
-	if pricing.MaxExecutionTimeoutSeconds < pricing.MinExecutionTimeoutSeconds {
-		return errors.New("task_pricing.max_execution_timeout_seconds must be at least min_execution_timeout_seconds")
+		return errors.New("task.pricing.base_vram is not set")
 	}
 	if pricing.QueuedTaskPrioritySnapshotIntervalSeconds == 0 {
-		return errors.New("task_pricing.queued_task_priority_snapshot_interval_seconds is not set")
+		return errors.New("task.pricing.queued_task_priority_snapshot_interval_seconds is not set")
 	}
 	return nil
 }
 
 func checkTaskMatchingConfig() error {
-	matching := appConfig.TaskMatching
+	matching := appConfig.Task.Matching
 	if matching.BatchSize <= 0 {
-		return errors.New("task_matching.batch_size is not set")
+		return errors.New("task.matching.batch_size is not set")
 	}
 	if matching.TickIntervalSeconds <= 0 {
-		return errors.New("task_matching.tick_interval_seconds is not set")
+		return errors.New("task.matching.tick_interval_seconds is not set")
 	}
 	return nil
 }

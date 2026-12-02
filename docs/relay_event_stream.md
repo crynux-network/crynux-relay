@@ -26,7 +26,7 @@ Relay MUST write event rows only through `service.emitEvent`. Each payload type 
 
 ## Retention
 
-When `task.history_retention_days` is greater than `0`, Relay MUST hard-delete every `events` row whose `created_at` is older than that many days. The purge covers all event types, including node lifecycle, staking, delegation, model download, and task events. A value of `0` disables event retention cleanup.
+When `task.history.history_retention_days` is greater than `0`, Relay MUST hard-delete every `events` row whose `created_at` is older than that many days. The purge covers all event types, including node lifecycle, staking, delegation, model download, and task events. A value of `0` disables event retention cleanup.
 
 Event retention cleanup is independent of inference task row retention. The full retention contract is specified in [task_history_retention.md](./task_history_retention.md).
 

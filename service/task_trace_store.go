@@ -114,15 +114,15 @@ func GetTaskTraceStore() *TaskTraceStore {
 
 func (s *TaskTraceStore) Enabled() bool {
 	cfg := config.GetConfig()
-	return cfg != nil && cfg.Task.TaskTracingDurationDays > 0
+	return cfg != nil && cfg.Task.History.TaskTracingDurationDays > 0
 }
 
 func (s *TaskTraceStore) retentionDuration() time.Duration {
 	cfg := config.GetConfig()
-	if cfg == nil || cfg.Task.TaskTracingDurationDays == 0 {
+	if cfg == nil || cfg.Task.History.TaskTracingDurationDays == 0 {
 		return 0
 	}
-	return time.Duration(cfg.Task.TaskTracingDurationDays) * 24 * time.Hour
+	return time.Duration(cfg.Task.History.TaskTracingDurationDays) * 24 * time.Hour
 }
 
 func (s *TaskTraceStore) upsert(taskIDCommitment string, now time.Time, fn func(record *TaskTraceRecord)) {

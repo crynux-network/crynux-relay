@@ -2,9 +2,7 @@ package service
 
 import (
 	"context"
-	"crynux_relay/config"
 	"crynux_relay/models"
-	"crynux_relay/utils"
 	"math/big"
 	"sync"
 	"time"
@@ -150,10 +148,5 @@ func (g *maxStaking) update(address string, staking *big.Int) {
 func (g *maxStaking) get() *big.Int {
 	g.RLock()
 	defer g.RUnlock()
-	amount := g.maxStaking
-	if amount.Sign() == 0 {
-		appConfig := config.GetConfig()
-		amount = utils.EtherToWei(big.NewInt(int64(appConfig.Task.StakeAmount)))
-	}
-	return amount
+	return g.maxStaking
 }

@@ -81,7 +81,7 @@ The endpoint MUST NOT return task arguments, nonce, score, task fee, or model ID
 
 The selected execution GPU name and GPU VRAM MUST be the immutable assignment captured when the task starts. Relay MUST NOT derive them from the node's current mutable record. LLM VSS processing uses this pair to restrict the two additional members to the same GPU variant as the primary task. VSS processing uses the execution model files to pin exact revisions into the additional members' TaskArgs before those members are created.
 
-The estimated execution completion time MUST equal task start time plus the exact-GPU execution estimate that Relay used as the input to execution-timeout calculation. It MUST exclude the timeout multiplier, timeout minimum, timeout maximum, and every later stage deadline.
+The estimated execution completion time MUST equal task start time plus the execution prediction that Relay used as the input to execution-timeout calculation, as specified in [task_timeout.md](./task_timeout.md). It MUST exclude the timeout multiplier, timeout minimum, timeout maximum, and every later stage deadline.
 
 `result availability` MUST be derived from persisted task state without filesystem access. It MUST be true only when Relay has reached `TaskEndSuccess` or `TaskEndGroupSuccess`. The whole-task result endpoint MUST perform the authoritative file-presence checks before download.
 

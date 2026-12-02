@@ -5,6 +5,7 @@ import (
 	"crynux_relay/blockchain"
 	"crynux_relay/blockchain/bindings"
 	"crynux_relay/models"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
@@ -692,6 +693,7 @@ func TestSetNodeStatusJoinRebuildsDelegationsFromChain(t *testing.T) {
 			t.Fatalf("unexpected staking info query: %s %s", address.Hex(), network)
 		}
 		return bindings.NodeStakingStakingInfo{
+			Status:        1,
 			StakedBalance: big.NewInt(10),
 		}, nil
 	}
@@ -764,6 +766,7 @@ func TestSetNodeStatusJoinWithZeroShareKeepsDelegationsInEffectiveCache(t *testi
 			t.Fatalf("unexpected staking info query: %s %s", address.Hex(), network)
 		}
 		return bindings.NodeStakingStakingInfo{
+			Status:        1,
 			StakedBalance: big.NewInt(10),
 		}, nil
 	}
@@ -806,5 +809,90 @@ func TestSetNodeStatusJoinWithZeroShareKeepsDelegationsInEffectiveCache(t *testi
 	}
 	if got := globalMaxStaking.stakingMap[nodeAddress.Hex()]; got == nil || got.Cmp(big.NewInt(22)) != 0 {
 		t.Fatalf("expected max-staking cache entry to be 22, got %v", got)
+	}
+}
+
+func TestSetNodeStatusJoinUsesChainStakedBalance(t *testing.T) {
+	ctx := context.Background()
+	db := setupBlockchainProcessorTestDB(t)
+	if err := db.AutoMigrate(&models.DelegatedStakingNodeListSnapshot{}); err != nil {
+		t.Fatalf("migrate delegated staking node list snapshots: %v", err)
+	}
+	nodeAddress := common.HexToAddress("0x00000000000000000000000000000000000000EE")
+	node := seedTestNode(t, db, nodeAddress.Hex(), "network-b", models.NodeStatusQuit, 10)
+
+	originalGetStakingInfo := getStakingInfo
+	originalGetNodeDelegatorShare := getNodeDelegatorShare
+	originalGetNodeStakingInfos := getNodeStakingInfos
+	t.Cleanup(func() {
+		getStakingInfo = originalGetStakingInfo
+		getNodeDelegatorShare = originalGetNodeDelegatorShare
+		getNodeStakingInfos = originalGetNodeStakingInfos
+	})
+	getStakingInfo = func(ctx context.Context, address common.Address, network string) (bindings.NodeStakingStakingInfo, error) {
+		return bindings.NodeStakingStakingInfo{Status: 1, StakedBalance: big.NewInt(500)}, nil
+	}
+	getNodeDelegatorShare = func(ctx context.Context, address common.Address, network string) (uint8, error) {
+		return 0, nil
+	}
+	getNodeStakingInfos = func(ctx context.Context, address common.Address, network string) ([]common.Address, []*big.Int, error) {
+		return nil, nil, nil
+	}
+
+	if err := SetNodeStatusJoin(ctx, db, &node, []models.ModelFile{testModelFile(t, "model-a", "rev-a")}); err != nil {
+		t.Fatalf("SetNodeStatusJoin failed: %v", err)
+	}
+	if node.StakeAmount.Int.Cmp(big.NewInt(500)) != 0 {
+		t.Fatalf("node stake = %s, want chain staked balance 500", node.StakeAmount.String())
+	}
+}
+
+func TestSetNodeStatusJoinRejectsNodeNotStakedOnChain(t *testing.T) {
+	testCases := []struct {
+		name        string
+		stakingInfo bindings.NodeStakingStakingInfo
+	}{
+		{
+			name:        "unstaked",
+			stakingInfo: bindings.NodeStakingStakingInfo{Status: 0, StakedBalance: big.NewInt(0)},
+		},
+		{
+			name:        "staked status with zero balance",
+			stakingInfo: bindings.NodeStakingStakingInfo{Status: 1, StakedBalance: big.NewInt(0)},
+		},
+		{
+			name:        "pending unstaked",
+			stakingInfo: bindings.NodeStakingStakingInfo{Status: 2, StakedBalance: big.NewInt(500)},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := setupBlockchainProcessorTestDB(t)
+			nodeAddress := common.HexToAddress("0x00000000000000000000000000000000000000EE")
+			node := seedTestNode(t, db, nodeAddress.Hex(), "network-b", models.NodeStatusQuit, 10)
+
+			originalGetStakingInfo := getStakingInfo
+			t.Cleanup(func() {
+				getStakingInfo = originalGetStakingInfo
+			})
+			getStakingInfo = func(ctx context.Context, address common.Address, network string) (bindings.NodeStakingStakingInfo, error) {
+				return tc.stakingInfo, nil
+			}
+
+			err := SetNodeStatusJoin(ctx, db, &node, []models.ModelFile{testModelFile(t, "model-a", "rev-a")})
+			if !errors.Is(err, ErrNodeNotStaked) {
+				t.Fatalf("SetNodeStatusJoin error = %v, want ErrNodeNotStaked", err)
+			}
+
+			var stored models.Node
+			if err := db.First(&stored, "address = ?", nodeAddress.Hex()).Error; err != nil {
+				t.Fatalf("failed to load node: %v", err)
+			}
+			if stored.Status != models.NodeStatusQuit {
+				t.Fatalf("node status = %d, want quit when join is rejected", stored.Status)
+			}
+		})
 	}
 }

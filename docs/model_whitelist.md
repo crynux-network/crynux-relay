@@ -4,15 +4,15 @@ Relay MAY restrict which normalized model names can be created, dispatched, repo
 
 ## Configuration
 
-`task.model_whitelist_enabled` controls enforcement.
+`task.whitelist.model_whitelist_enabled` controls enforcement.
 
-- When `task.model_whitelist_enabled` is `false`, Relay MUST NOT reject creation or abort matching because of the model whitelist, MUST NOT filter node model inventory reports, MUST NOT filter loaded model writes or `GET /v2/loaded-models`, and MUST NOT prune inventory or loaded model rows for whitelist reasons.
-- When `task.model_whitelist_enabled` is `true`, Relay MUST allow only model names present in the in-memory whitelist cache for task creation, matching, node on-disk and in-memory model reports, loaded model projection writes, and `GET /v2/loaded-models`.
-- When `task.model_whitelist_enabled` is `true` and the whitelist is empty, Relay MUST reject every task creation, MUST abort every queued task that reaches a matching round, MUST accept no on-disk or in-memory model inventory rows, MUST write no loaded model rows, MUST return an empty `GET /v2/loaded-models` list, and MUST prune every non-whitelisted inventory and loaded model row as specified below.
+- When `task.whitelist.model_whitelist_enabled` is `false`, Relay MUST NOT reject creation or abort matching because of the model whitelist, MUST NOT filter node model inventory reports, MUST NOT filter loaded model writes or `GET /v2/loaded-models`, and MUST NOT prune inventory or loaded model rows for whitelist reasons.
+- When `task.whitelist.model_whitelist_enabled` is `true`, Relay MUST allow only model names present in the in-memory whitelist cache for task creation, matching, node on-disk and in-memory model reports, loaded model projection writes, and `GET /v2/loaded-models`.
+- When `task.whitelist.model_whitelist_enabled` is `true` and the whitelist is empty, Relay MUST reject every task creation, MUST abort every queued task that reaches a matching round, MUST accept no on-disk or in-memory model inventory rows, MUST write no loaded model rows, MUST return an empty `GET /v2/loaded-models` list, and MUST prune every non-whitelisted inventory and loaded model row as specified below.
 
-`task.model_whitelist_enabled` is independent of `task.task_whitelist_enabled` and `task.node_name_whitelist_enabled`.
+`task.whitelist.model_whitelist_enabled` is independent of `task.whitelist.task_whitelist_enabled` and `task.whitelist.node_name_whitelist_enabled`.
 
-Changing `task.model_whitelist_enabled` requires a configuration change and Relay restart.
+Changing `task.whitelist.model_whitelist_enabled` requires a configuration change and Relay restart.
 
 ## Matching Key
 
@@ -34,7 +34,7 @@ When checking a candidate repository name, Relay MUST:
 
 `qwen/*` MUST allow `qwen/qwen3` and MUST NOT allow `qwen2/model`. Relay MUST NOT use SQL `LIKE` or any database pattern matching on the hot path.
 
-When `task.model_whitelist_enabled` is `true`, Relay MUST require every repository below to be allowed by the whitelist:
+When `task.whitelist.model_whitelist_enabled` is `true`, Relay MUST require every repository below to be allowed by the whitelist:
 
 - LLM: `model` (`InferenceTask.ModelName`)
 - SDFT: `model.name` (`InferenceTask.ModelName`)
@@ -56,18 +56,18 @@ The in-memory cache MUST store exact repository names and organization owners as
 
 Admin add and delete MUST write the database first, then refresh the full in-memory cache from the database.
 
-After a successful startup load or admin refresh, when `task.model_whitelist_enabled` is `true`, Relay MUST prune non-whitelisted inventory and loaded model projection data as specified in [Inventory and Loaded Models](#inventory-and-loaded-models).
+After a successful startup load or admin refresh, when `task.whitelist.model_whitelist_enabled` is `true`, Relay MUST prune non-whitelisted inventory and loaded model projection data as specified in [Inventory and Loaded Models](#inventory-and-loaded-models).
 
 ## Creation
 
-After `ApplyTaskPricing` sets `ModelName`, and when `task.model_whitelist_enabled` is `true`:
+After `ApplyTaskPricing` sets `ModelName`, and when `task.whitelist.model_whitelist_enabled` is `true`:
 
 - If any required repository is not in the cache, `CreateTask` MUST return an error that single-task creation maps to a `task_args` validation error with message `Model not allowed`.
 - Batch creation MUST treat the same error as `permanent_error` with message `Model not allowed`.
 
 ## Matching
 
-In each matching round, after the queue-timeout skip and before candidate-set construction, when `task.model_whitelist_enabled` is `true` and any required repository of the queued task is not in the cache:
+In each matching round, after the queue-timeout skip and before candidate-set construction, when `task.whitelist.model_whitelist_enabled` is `true` and any required repository of the queued task is not in the cache:
 
 - Relay MUST set `AbortReason` to `TaskAbortModelNotAllowed`.
 - Relay MUST end the task with `TaskEndAborted` and refund the task fee through the existing abort path.
@@ -75,7 +75,7 @@ In each matching round, after the queue-timeout skip and before candidate-set co
 
 ## Inventory and Loaded Models
 
-When `task.model_whitelist_enabled` is `true`:
+When `task.whitelist.model_whitelist_enabled` is `true`:
 
 - The signed AddModelID report for a non-whitelisted repository MUST succeed without creating a `node_models` row and MUST NOT upsert that model file into the `model_files` catalog for that report.
 - Node join and joined-node capability synchronization MUST treat only whitelisted repositories in the reported model file list as the authoritative on-disk inventory. Non-whitelisted reported entries MUST be treated as absent, so existing `node_models` rows for those repositories on that node MUST be deleted by the inventory replacement.

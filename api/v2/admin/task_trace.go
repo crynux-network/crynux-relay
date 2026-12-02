@@ -324,8 +324,8 @@ func (b *taskTraceBuilder) addTaskQueued() {
 		b.markStored("task_queued.queue_deadline")
 		if service.UsesRelayOwnedTimeouts(b.task) {
 			details["queue_timeout_seconds"] = b.task.QueueTimeout
-			details["default_queue_timeout_seconds"] = config.GetConfig().TaskPricing.DefaultQueueTimeoutSeconds
-			details["max_queue_timeout_seconds"] = config.GetConfig().TaskPricing.MaxQueueTimeoutSeconds
+			details["default_queue_timeout_seconds"] = config.GetConfig().Task.Timeout.DefaultQueueTimeoutSeconds
+			details["max_queue_timeout_seconds"] = config.GetConfig().Task.Timeout.MaxQueueTimeoutSeconds
 		} else {
 			details["timeout"] = b.task.Timeout
 			details["queue_buffer_seconds"] = int64((3 * time.Minute).Seconds())
@@ -442,11 +442,11 @@ func (b *taskTraceBuilder) addTaskStarted() {
 				details["cold_start"] = description.ColdStart
 				details["calibration_model_name"] = description.ModelName
 				details["calibration_dtype"] = description.DType
+				details["calibration_required_model_files_hash"] = description.RequiredModelFilesHash
 				details["calibration_quantization_config_hash"] = description.QuantizationConfigHash
 				details["calibration_selected_dtype"] = description.SelectedDType
 				details["calibration_min_vram_requirement"] = description.MinVRAMRequirement
 				details["calibration_max_vram_requirement"] = description.MaxVRAMRequirement
-				details["calibration_fallback_used"] = description.FallbackUsed
 				details["predicted_execution_seconds"] = description.PredictedExecutionSeconds
 				details["timeout_multiplier"] = description.TimeoutMultiplier
 				details["min_execution_timeout_seconds"] = description.MinExecutionTimeoutSeconds
@@ -492,10 +492,10 @@ func (b *taskTraceBuilder) addScoreSubmitted() {
 	}
 	if service.UsesRelayOwnedTimeouts(b.task) && b.task.ScoreReadyTime.Valid {
 		deadline := b.task.ScoreReadyTime.Time.Add(
-			time.Duration(config.GetConfig().TaskPricing.AppValidationTimeoutSeconds) * time.Second,
+			time.Duration(config.GetConfig().Task.Timeout.AppValidationTimeoutSeconds) * time.Second,
 		).Unix()
 		details["app_validation_deadline"] = deadline
-		details["app_validation_timeout_seconds"] = config.GetConfig().TaskPricing.AppValidationTimeoutSeconds
+		details["app_validation_timeout_seconds"] = config.GetConfig().Task.Timeout.AppValidationTimeoutSeconds
 		b.markStored("score_submitted.app_validation_deadline")
 	}
 	b.trace = append(b.trace, TaskTraceStep{
@@ -575,10 +575,10 @@ func (b *taskTraceBuilder) addResultUploadAvailable() {
 	}
 	if service.UsesRelayOwnedTimeouts(b.task) && b.task.ValidatedTime.Valid {
 		deadline := b.task.ValidatedTime.Time.Add(
-			time.Duration(config.GetConfig().TaskPricing.ResultUploadTimeoutSeconds) * time.Second,
+			time.Duration(config.GetConfig().Task.Timeout.ResultUploadTimeoutSeconds) * time.Second,
 		).Unix()
 		details["result_upload_deadline"] = deadline
-		details["result_upload_timeout_seconds"] = config.GetConfig().TaskPricing.ResultUploadTimeoutSeconds
+		details["result_upload_timeout_seconds"] = config.GetConfig().Task.Timeout.ResultUploadTimeoutSeconds
 		b.markStored("result_upload_available.result_upload_deadline")
 	}
 	b.trace = append(b.trace, TaskTraceStep{

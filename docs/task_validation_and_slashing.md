@@ -151,7 +151,7 @@ The comparison method depends on task type:
 | LLM | Exact string comparison | Score strings are identical |
 | Video | Two-level Hamming distance on sampled frame pHash blocks (+ optional audio block) | Equal score length (`8K` or `8(K+1)` bytes), mean visual Hamming distance < `VideoDistanceMeanThreshold`, maximum visual block Hamming distance < `VideoDistanceMaxThreshold`, and audio block Hamming distance < `VideoAudioDistanceThreshold` when present |
 
-The `DistanceThreshold` is configured via `task.distance_threshold` in the application config. Video validation thresholds MUST be configured via `task.video_distance_mean_threshold`, `task.video_distance_max_threshold`, `task.video_audio_distance_threshold`, and `task.video_upload_audio_distance_threshold`. During `UploadResult` for a video task, Relay MUST verify that the uploaded `0.mp4` contains a valid `h264` (`yuv420p`) video stream with positive dimensions, exact frame count equal to `task_config.num_frames` (default `81`), and exact `width` and `height` whenever `width` or `height` is explicitly set in `task_config`. When `width` or `height` is omitted in `task_config`, Relay MUST NOT compare the uploaded video dimensions against the pricing fallback dimensions (`832x480` or raw conditioning image size), because omitting `width` or `height` delegates spatial sizing to each video model's native default resolution or spatial-grid alignment of conditioning images, whereas the fallback dimensions in Relay pricing are solely a workload estimation baseline and do not represent the encoded output resolution. Relay MUST recompute the score on CPU from the uploaded `0.mp4`, require exact equality across the `K` visual blocks, and require Hamming distance <= `task.video_upload_audio_distance_threshold` on the audio block when present. Content or score mismatches on the uploaded file MUST be rejected as a file validation error, whereas missing `ffprobe`/`ffmpeg` binaries, subprocess timeouts, or OS execution errors MUST be logged and returned as internal server errors without blaming the node's upload.
+The `DistanceThreshold` is configured via `task.validation.distance_threshold` in the application config. Video validation thresholds MUST be configured via `task.validation.video_distance_mean_threshold`, `task.validation.video_distance_max_threshold`, `task.validation.video_audio_distance_threshold`, and `task.validation.video_upload_audio_distance_threshold`. During `UploadResult` for a video task, Relay MUST verify that the uploaded `0.mp4` contains a valid `h264` (`yuv420p`) video stream with positive dimensions, exact frame count equal to `task_config.num_frames` (default `81`), and exact `width` and `height` whenever `width` or `height` is explicitly set in `task_config`. When `width` or `height` is omitted in `task_config`, Relay MUST NOT compare the uploaded video dimensions against the pricing fallback dimensions (`832x480` or raw conditioning image size), because omitting `width` or `height` delegates spatial sizing to each video model's native default resolution or spatial-grid alignment of conditioning images, whereas the fallback dimensions in Relay pricing are solely a workload estimation baseline and do not represent the encoded output resolution. Relay MUST recompute the score on CPU from the uploaded `0.mp4`, require exact equality across the `K` visual blocks, and require Hamming distance <= `task.validation.video_upload_audio_distance_threshold` on the audio block when present. Content or score mismatches on the uploaded file MUST be rejected as a file validation error, whereas missing `ffprobe`/`ffmpeg` binaries, subprocess timeouts, or OS execution errors MUST be logged and returned as internal server errors without blaming the node's upload.
 
 ### Group Validation Outcomes
 
@@ -196,7 +196,7 @@ SD and video tasks entering `TaskGroupValidated` or `TaskEndGroupRefund` MUST pr
 
 ### When Slashing Occurs
 
-A node is slash-eligible when its submitted result does not match the majority in a validation group. Specifically, the task transitions to `TaskEndInvalidated`. When `task.passive_slash_mode` is `false`, Relay calls `SlashNode` with the offending task ID commitment. When `task.passive_slash_mode` is `true`, Relay creates a pending slash review record and does not execute the slash during validation.
+A node is slash-eligible when its submitted result does not match the majority in a validation group. Specifically, the task transitions to `TaskEndInvalidated`. When `task.validation.passive_slash_mode` is `false`, Relay calls `SlashNode` with the offending task ID commitment. When `task.validation.passive_slash_mode` is `true`, Relay creates a pending slash review record and does not execute the slash during validation.
 
 The authenticated admin API `POST /v2/admin/nodes/slash` also calls `SlashNode`. Admin-triggered slash uses the node row's current network and does not have an offending task ID commitment, so the emitted `NodeSlashed` Relay event MUST use `0x` as the task ID commitment placeholder.
 
@@ -258,13 +258,12 @@ During group validation, a member in `TaskErrorReported` is a submitted result, 
 
 | Config Key | Description |
 |-----------|-------------|
-| `task.stake_amount` | Required stake amount for joining the network (in ether) |
-| `task.distance_threshold` | Maximum Hamming distance per 8-byte pHash block for SD result comparison |
-| `task.video_distance_mean_threshold` | Strict upper bound on mean visual pHash Hamming distance across sampled video frames |
-| `task.video_distance_max_threshold` | Strict upper bound on single-frame visual pHash Hamming distance for video comparison |
-| `task.video_audio_distance_threshold` | Strict upper bound on audio spectrogram pHash Hamming distance for video group comparison |
-| `task.video_upload_audio_distance_threshold` | Inclusive upper bound on audio spectrogram pHash Hamming distance during `UploadResult` CPU verification |
-| `task.passive_slash_mode` | Required boolean that controls whether validation invalidation records pending slash evidence or executes automatic slash |
+| `task.validation.distance_threshold` | Maximum Hamming distance per 8-byte pHash block for SD and SD Fine-tune LoRA result comparison |
+| `task.validation.video_distance_mean_threshold` | Strict upper bound on mean visual pHash Hamming distance across sampled video frames |
+| `task.validation.video_distance_max_threshold` | Strict upper bound on single-frame visual pHash Hamming distance for video comparison |
+| `task.validation.video_audio_distance_threshold` | Strict upper bound on audio spectrogram pHash Hamming distance for video group comparison |
+| `task.validation.video_upload_audio_distance_threshold` | Inclusive upper bound on audio spectrogram pHash Hamming distance during `UploadResult` CPU verification |
+| `task.validation.passive_slash_mode` | Required boolean that controls whether validation invalidation records pending slash evidence or executes automatic slash |
 | `qos.score_pool_size` | Number of task scores in the rolling QoS pool (default: 50) |
 | `qos.kickout_threshold` | QoS score below which a node is permanently kicked out |
 | `qos.health_exclude_enter_threshold` | Strict short-term health threshold below which a node-attributed timeout enters health exclusion |

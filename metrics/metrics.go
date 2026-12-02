@@ -104,57 +104,57 @@ var (
 	TaskPricingSDOverheadSeconds = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_task_pricing_sd_overhead_seconds",
 		Help: "Aggregated stable diffusion execution overhead seconds.",
-	}, []string{"model_name", "dtype", "quantization_config_hash", "vram_demand"})
+	}, []string{"model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "vram_demand"})
 
 	TaskPricingSecondsPerSDPixelStep = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_task_pricing_seconds_per_sd_pixel_step",
 		Help: "Aggregated stable diffusion execution seconds per pixel-step.",
-	}, []string{"model_name", "dtype", "quantization_config_hash", "vram_demand"})
+	}, []string{"model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "vram_demand"})
 
 	TaskPricingVideoOverheadSeconds = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_task_pricing_video_overhead_seconds",
 		Help: "Aggregated video execution overhead seconds.",
-	}, []string{"model_name", "dtype", "quantization_config_hash", "vram_demand"})
+	}, []string{"model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "vram_demand"})
 
 	TaskPricingSecondsPerVideoUnit = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_task_pricing_seconds_per_video_unit",
 		Help: "Aggregated video execution seconds per pixel-frame-step unit.",
-	}, []string{"model_name", "dtype", "quantization_config_hash", "vram_demand"})
+	}, []string{"model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "vram_demand"})
 
 	TaskPricingLLMCoefficient = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_task_pricing_llm_coefficient",
 		Help: "Aggregated LLM execution coefficient in its base unit.",
-	}, []string{"coefficient", "model_name", "dtype", "quantization_config_hash", "vram_demand"})
+	}, []string{"coefficient", "model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "vram_demand"})
 
 	GPUExecutionSDOverheadSeconds = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_gpu_execution_sd_overhead_seconds",
 		Help: "Stable diffusion execution overhead seconds for an exact GPU variant.",
-	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
+	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
 
 	GPUExecutionSecondsPerSDPixelStep = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_gpu_execution_seconds_per_sd_pixel_step",
 		Help: "Stable diffusion execution seconds per pixel-step for an exact GPU variant.",
-	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
+	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
 
 	GPUExecutionVideoOverheadSeconds = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_gpu_execution_video_overhead_seconds",
 		Help: "Video execution overhead seconds for an exact GPU variant.",
-	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
+	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
 
 	GPUExecutionSecondsPerVideoUnit = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_gpu_execution_seconds_per_video_unit",
 		Help: "Video execution seconds per pixel-frame-step unit for an exact GPU variant.",
-	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
+	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
 
 	GPUExecutionLLMCoefficient = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_gpu_execution_llm_coefficient",
 		Help: "LLM execution coefficient for an exact GPU variant in its base unit.",
-	}, []string{"coefficient", "task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
+	}, []string{"coefficient", "task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
 
 	GPUExecutionCalibrationSamples = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_gpu_execution_calibration_samples",
 		Help: "Cumulative valid calibration samples for an exact GPU variant and task type.",
-	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
+	}, []string{"task_type", "gpu_name", "gpu_vram", "model_name", "dtype", "required_model_files_hash", "quantization_config_hash", "min_vram_requirement", "max_vram_requirement"})
 
 	TaskPriority = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "relay_task_priority",
@@ -269,9 +269,12 @@ func ResetTaskPricingCalibrationMetrics() {
 	GPUExecutionCalibrationSamples.Reset()
 }
 
-func SetTaskPricingCalibration(taskType, modelName, dtype, quantizationConfigHash string, vramDemand uint64, sdOverhead, sdRate, videoOverhead, videoRate float64, llm [6]float64) {
+// llmCoefficientNames are the coefficient label values of the LLM coefficient metrics, in llmExecutionParameters order.
+var llmCoefficientNames = []string{"constant", "text_input", "output", "model_switch", "image_count", "image_megapixel"}
+
+func SetTaskPricingCalibration(taskType, modelName, dtype, requiredModelFilesHash, quantizationConfigHash string, vramDemand uint64, sdOverhead, sdRate, videoOverhead, videoRate float64, llm [6]float64) {
 	vram := fmt.Sprint(vramDemand)
-	labels := []string{modelName, dtype, quantizationConfigHash, vram}
+	labels := []string{modelName, dtype, requiredModelFilesHash, quantizationConfigHash, vram}
 	if taskType == "sd" {
 		TaskPricingSDOverheadSeconds.WithLabelValues(labels...).Set(sdOverhead)
 		TaskPricingSecondsPerSDPixelStep.WithLabelValues(labels...).Set(sdRate)
@@ -283,22 +286,39 @@ func SetTaskPricingCalibration(taskType, modelName, dtype, quantizationConfigHas
 		return
 	}
 	if taskType == "llm" {
-		for i, name := range []string{"constant", "text_input", "output", "model_switch", "image_count", "image_megapixel"} {
+		for i, name := range llmCoefficientNames {
 			TaskPricingLLMCoefficient.WithLabelValues(append([]string{name}, labels...)...).Set(llm[i])
 		}
 	}
 }
 
-func SetGPUExecutionCalibration(taskType, gpuName string, gpuVram uint64, modelName, dtype, quantizationConfigHash string, minVRAM, maxVRAM uint64, sdOverhead, sdRate, videoOverhead, videoRate float64, llm [6]float64, samples uint64) {
-	labels := []string{taskType, gpuName, fmt.Sprint(gpuVram), modelName, dtype, quantizationConfigHash, fmt.Sprint(minVRAM), fmt.Sprint(maxVRAM)}
+func gpuExecutionLabels(taskType, gpuName string, gpuVram uint64, modelName, dtype, requiredModelFilesHash, quantizationConfigHash string, minVRAM, maxVRAM uint64) []string {
+	return []string{taskType, gpuName, fmt.Sprint(gpuVram), modelName, dtype, requiredModelFilesHash, quantizationConfigHash, fmt.Sprint(minVRAM), fmt.Sprint(maxVRAM)}
+}
+
+func SetGPUExecutionCalibration(taskType, gpuName string, gpuVram uint64, modelName, dtype, requiredModelFilesHash, quantizationConfigHash string, minVRAM, maxVRAM uint64, sdOverhead, sdRate, videoOverhead, videoRate float64, llm [6]float64, samples uint64) {
+	labels := gpuExecutionLabels(taskType, gpuName, gpuVram, modelName, dtype, requiredModelFilesHash, quantizationConfigHash, minVRAM, maxVRAM)
 	GPUExecutionSDOverheadSeconds.WithLabelValues(labels...).Set(sdOverhead)
 	GPUExecutionSecondsPerSDPixelStep.WithLabelValues(labels...).Set(sdRate)
 	GPUExecutionVideoOverheadSeconds.WithLabelValues(labels...).Set(videoOverhead)
 	GPUExecutionSecondsPerVideoUnit.WithLabelValues(labels...).Set(videoRate)
-	for i, name := range []string{"constant", "text_input", "output", "model_switch", "image_count", "image_megapixel"} {
+	for i, name := range llmCoefficientNames {
 		GPUExecutionLLMCoefficient.WithLabelValues(append([]string{name}, labels...)...).Set(llm[i])
 	}
 	GPUExecutionCalibrationSamples.WithLabelValues(labels...).Set(float64(samples))
+}
+
+// DeleteGPUExecutionCalibration removes every GPU calibration series of the given label set.
+func DeleteGPUExecutionCalibration(taskType, gpuName string, gpuVram uint64, modelName, dtype, requiredModelFilesHash, quantizationConfigHash string, minVRAM, maxVRAM uint64) {
+	labels := gpuExecutionLabels(taskType, gpuName, gpuVram, modelName, dtype, requiredModelFilesHash, quantizationConfigHash, minVRAM, maxVRAM)
+	GPUExecutionSDOverheadSeconds.DeleteLabelValues(labels...)
+	GPUExecutionSecondsPerSDPixelStep.DeleteLabelValues(labels...)
+	GPUExecutionVideoOverheadSeconds.DeleteLabelValues(labels...)
+	GPUExecutionSecondsPerVideoUnit.DeleteLabelValues(labels...)
+	for _, name := range llmCoefficientNames {
+		GPUExecutionLLMCoefficient.DeleteLabelValues(append([]string{name}, labels...)...)
+	}
+	GPUExecutionCalibrationSamples.DeleteLabelValues(labels...)
 }
 
 // ModelNodeCount is one relay_model_nodes entry: the distinct node counts of

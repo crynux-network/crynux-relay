@@ -156,7 +156,7 @@ func rejectDuplicateStrings(field string, values []string) error {
 }
 
 func checkBatchCreatorAllowed(ctx context.Context, address string) error {
-	if !config.GetConfig().Task.TaskWhitelistEnabled {
+	if !config.GetConfig().Task.Whitelist.TaskWhitelistEnabled {
 		return nil
 	}
 	allowed, err := service.IsTaskCreatorWhitelisted(ctx, config.GetDB(), address)
@@ -328,7 +328,7 @@ func CreateTaskBatch(c *gin.Context, in *BatchCreateInputWithSignature) (*BatchC
 		}
 		metrics.TaskBatchRequests.WithLabelValues("create", result).Inc()
 	}()
-	if err := validateBatchSize("items", len(in.Items), config.GetConfig().Task.BatchCreateMaxItems); err != nil {
+	if err := validateBatchSize("items", len(in.Items), config.GetConfig().Task.Batch.BatchCreateMaxItems); err != nil {
 		return nil, err
 	}
 	commitments := make([]string, len(in.Items))
@@ -371,7 +371,7 @@ func GetTaskBatchStatus(c *gin.Context, in *BatchStatusInputWithSignature) (*Bat
 		}
 		metrics.TaskBatchRequests.WithLabelValues("status", result).Inc()
 	}()
-	if err := validateBatchSize("task_id_commitments", len(in.TaskIDCommitments), config.GetConfig().Task.BatchStatusMaxItems); err != nil {
+	if err := validateBatchSize("task_id_commitments", len(in.TaskIDCommitments), config.GetConfig().Task.Batch.BatchStatusMaxItems); err != nil {
 		return nil, err
 	}
 	if err := rejectDuplicateStrings("task_id_commitments", in.TaskIDCommitments); err != nil {
@@ -492,7 +492,7 @@ func ValidateTaskBatch(c *gin.Context, in *BatchValidateInputWithSignature) (*Ba
 		}
 		metrics.TaskBatchRequests.WithLabelValues("validate", result).Inc()
 	}()
-	if err := validateBatchSize("items", len(in.Items), config.GetConfig().Task.BatchValidateMaxItems); err != nil {
+	if err := validateBatchSize("items", len(in.Items), config.GetConfig().Task.Batch.BatchValidateMaxItems); err != nil {
 		return nil, err
 	}
 	identities := make([]string, len(in.Items))
@@ -578,7 +578,7 @@ func AbortTaskBatch(c *gin.Context, in *BatchAbortInputWithSignature) (*BatchMut
 		}
 		metrics.TaskBatchRequests.WithLabelValues("abort", result).Inc()
 	}()
-	if err := validateBatchSize("items", len(in.Items), config.GetConfig().Task.BatchAbortMaxItems); err != nil {
+	if err := validateBatchSize("items", len(in.Items), config.GetConfig().Task.Batch.BatchAbortMaxItems); err != nil {
 		return nil, err
 	}
 	identities := make([]string, len(in.Items))

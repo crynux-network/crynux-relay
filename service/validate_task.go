@@ -224,7 +224,7 @@ func compareTaskScore(task1, task2 *models.InferenceTask, threshold uint64) bool
 			if err != nil {
 				return false
 			}
-			taskCfg := config.GetConfig().Task
+			taskCfg := config.GetConfig().Task.Validation
 			return checkVideoHammingDistance(
 				h1,
 				h2,
@@ -476,14 +476,14 @@ func ValidateTaskGroup(ctx context.Context, originTasks []*models.InferenceTask,
 			}
 
 			if len(finishedTasks) == 2 {
-				if compareTaskScore(finishedTasks[0], finishedTasks[1], appConfig.Task.DistanceThreshold) && finishedTasks[0].Status == models.TaskScoreReady {
+				if compareTaskScore(finishedTasks[0], finishedTasks[1], appConfig.Task.Validation.DistanceThreshold) && finishedTasks[0].Status == models.TaskScoreReady {
 					nextStatusMap[finishedTasks[0].TaskIDCommitment] = models.TaskGroupValidated
 					nextStatusMap[finishedTasks[1].TaskIDCommitment] = models.TaskEndGroupRefund
 				}
 			} else if len(finishedTasks) == 3 {
-				same1 := compareTaskScore(finishedTasks[0], finishedTasks[1], appConfig.Task.DistanceThreshold)
-				same2 := compareTaskScore(finishedTasks[0], finishedTasks[2], appConfig.Task.DistanceThreshold)
-				same3 := compareTaskScore(finishedTasks[1], finishedTasks[2], appConfig.Task.DistanceThreshold)
+				same1 := compareTaskScore(finishedTasks[0], finishedTasks[1], appConfig.Task.Validation.DistanceThreshold)
+				same2 := compareTaskScore(finishedTasks[0], finishedTasks[2], appConfig.Task.Validation.DistanceThreshold)
+				same3 := compareTaskScore(finishedTasks[1], finishedTasks[2], appConfig.Task.Validation.DistanceThreshold)
 				if same1 {
 					if finishedTasks[0].Status == models.TaskScoreReady {
 						nextStatusMap[finishedTasks[0].TaskIDCommitment] = models.TaskGroupValidated

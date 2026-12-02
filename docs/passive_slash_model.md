@@ -4,11 +4,11 @@ This document specifies passive slash mode in Crynux Relay.
 
 ## Configuration
 
-Relay MUST read `task.passive_slash_mode` from the runtime configuration file. The key MUST be present. Relay MUST fail startup configuration initialization when the key is missing.
+Relay MUST read `task.validation.passive_slash_mode` from the runtime configuration file. The key MUST be present. Relay MUST fail startup configuration initialization when the key is missing.
 
-When `task.passive_slash_mode` is `true`, validation invalidation records a pending slash review and MUST NOT execute an automatic on-chain slash. When `task.passive_slash_mode` is `false`, validation invalidation executes the normal automatic slash flow.
+When `task.validation.passive_slash_mode` is `true`, validation invalidation records a pending slash review and MUST NOT execute an automatic on-chain slash. When `task.validation.passive_slash_mode` is `false`, validation invalidation executes the normal automatic slash flow.
 
-The repository configuration templates MUST set `task.passive_slash_mode: true`.
+The repository configuration templates MUST set `task.validation.passive_slash_mode: true`.
 
 ## Runtime Evidence Snapshot
 
@@ -49,7 +49,7 @@ The slash evidence copy under `data/slashed_tasks` MUST be the canonical result 
 
 ## Passive Flow
 
-When validation sets a task to `TaskEndInvalidated` and `task.passive_slash_mode` is `true`, Relay MUST:
+When validation sets a task to `TaskEndInvalidated` and `task.validation.passive_slash_mode` is `true`, Relay MUST:
 
 1. Update the task status to `TaskEndInvalidated`.
 2. Emit `TaskEndInvalidated`.
@@ -62,7 +62,7 @@ Passive mode MUST allow the node to continue through normal post-task state tran
 
 ## Active Flow
 
-When validation sets a task to `TaskEndInvalidated` and `task.passive_slash_mode` is `false`, Relay MUST:
+When validation sets a task to `TaskEndInvalidated` and `task.validation.passive_slash_mode` is `false`, Relay MUST:
 
 1. Update the task status to `TaskEndInvalidated`.
 2. Emit `TaskEndInvalidated`.

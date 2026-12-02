@@ -10,10 +10,10 @@ Relay MUST assign exactly one active deadline to each non-terminal task accordin
 |---|---|---|---|---|---|---|
 | `TaskQueued` | Relay node assignment | Normal SD/LLM/video: `CreateTime +` resolved queue wait from [queue_timeout.md](./queue_timeout.md); SDFT LoRA: `CreateTime + 3 minutes + Timeout` | `TaskEndAborted`, `TaskAbortTimeout` | Full `TaskRefund`; task income MUST NOT be created | No selected node; no penalty | No selected node; `nodeFinishTask` MUST NOT run |
 | `TaskStarted`, `TaskParametersUploaded` | Node download, execution, score submission, or error report | `StartTime + Timeout` | `TaskEndAborted`, `TaskAbortTimeout` | Full `TaskRefund`; task income MUST NOT be created | Execution-timeout health penalty MUST apply | Node MUST remain `Busy` until expiration processing calls `nodeFinishTask` |
-| `TaskScoreReady`, `TaskErrorReported` | Creator application validation | `ScoreReadyTime + app_validation_timeout_seconds` | `TaskEndAborted`, `TaskAbortCreatorValidationTimeout` | `TaskRefund` MUST NOT be created; the task's full fee MUST be split by successful-task DAO, node operator, and eligible delegator rules | No penalty; no success health boost | Node MUST remain `Busy` until expiration processing calls `nodeFinishTask` |
-| `TaskValidated`, `TaskGroupValidated` | Node result upload | `ValidatedTime + result_upload_timeout_seconds` | `TaskEndAborted`, `TaskAbortResultUploadTimeout` | Full `TaskRefund`; task income MUST NOT be created | Result-upload-timeout health penalty MUST apply | Node MUST remain `Busy` until expiration processing calls `nodeFinishTask` |
+| `TaskScoreReady`, `TaskErrorReported` | Creator application validation | `ScoreReadyTime + task.timeout.app_validation_timeout_seconds` | `TaskEndAborted`, `TaskAbortCreatorValidationTimeout` | `TaskRefund` MUST NOT be created; the task's full fee MUST be split by successful-task DAO, node operator, and eligible delegator rules | No penalty; no success health boost | Node MUST remain `Busy` until expiration processing calls `nodeFinishTask` |
+| `TaskValidated`, `TaskGroupValidated` | Node result upload | `ValidatedTime + task.timeout.result_upload_timeout_seconds` | `TaskEndAborted`, `TaskAbortResultUploadTimeout` | Full `TaskRefund`; task income MUST NOT be created | Result-upload-timeout health penalty MUST apply | Node MUST remain `Busy` until expiration processing calls `nodeFinishTask` |
 
-`default_queue_timeout_seconds`, `max_queue_timeout_seconds`, `app_validation_timeout_seconds`, and `result_upload_timeout_seconds` MUST be positive required Relay configuration values. Code MUST NOT supply fallback defaults. Creator `queue_timeout` resolution and bounds are specified in [queue_timeout.md](./queue_timeout.md).
+`task.timeout.default_queue_timeout_seconds`, `task.timeout.max_queue_timeout_seconds`, `task.timeout.app_validation_timeout_seconds`, and `task.timeout.result_upload_timeout_seconds` MUST be positive required Relay configuration values. Code MUST NOT supply fallback defaults. Creator `queue_timeout` resolution and bounds are specified in [queue_timeout.md](./queue_timeout.md).
 
 Queue priority affects dispatch order only. It MUST NOT alter the resolved queue deadline.
 
@@ -21,17 +21,26 @@ Queue priority affects dispatch order only. It MUST NOT alter the resolved queue
 
 Creators MUST NOT supply the execution Timeout for normal SD, LLM, or video tasks. Relay MUST ignore a creator-supplied value for these task types.
 
-After Relay selects the node and exact GPU variant, Relay MUST calculate normal-task `Timeout` from the frozen model execution configuration, including the task's concrete `dtype`, and in-memory records defined in [task_execution_parameters.md](./task_execution_parameters.md). Unknown-model fallback MUST use the nearest task `MinVRAM` interval, prefer exact-GPU records over other GPU names with the same VRAM, and use the maximum complete prediction among equal-distance records.
+After Relay selects the node and exact GPU variant, Relay MUST calculate normal-task `Timeout` from the frozen model execution configuration, including the task's concrete `dtype`, and the in-memory calibration records defined in [task_execution_parameters.md](./task_execution_parameters.md).
+
+Relay MUST compute the execution prediction in seconds, multiply it by `task.timeout.execution.timeout_multiplier`, round the result up, and clamp it with the min and max bounds of the task type:
+
+```
+Timeout = ceil(clamp(
+    min_execution_timeout_seconds[task type],
+    max_execution_timeout_seconds[task type],
+    prediction_seconds * timeout_multiplier
+))
+```
+
+The bounds of each task type are configured under `task.timeout.execution.sd`, `task.timeout.execution.llm`, and `task.timeout.execution.video`. Relay MUST apply the bounds of the task's type on every normal Timeout calculation, including calculations that use fitted parameters. The multiplier and every bound MUST be positive, and each max bound MUST be greater than or equal to its min bound. Configuration loading MUST fail when any of these values does not satisfy this rule.
+
+The prediction for each task type is:
 
 For SD:
 
 ```
-Timeout = ceil(clamp(
-    min_execution_timeout_seconds,
-    max_execution_timeout_seconds,
-    (overhead_seconds + SDUnits * seconds_per_sd_pixel_step)
-        * timeout_multiplier
-))
+prediction_seconds = overhead_seconds + SDUnits * seconds_per_sd_pixel_step
 ```
 
 `overhead_seconds` and `seconds_per_sd_pixel_step` MUST come from the selected in-memory records. Timeout calculation MUST NOT read a configured fixed SD overhead.
@@ -39,36 +48,26 @@ Timeout = ceil(clamp(
 For video:
 
 ```
-Timeout = ceil(clamp(
-    min_execution_timeout_seconds,
-    max_execution_timeout_seconds,
-    (video_overhead_seconds + VideoUnits * seconds_per_video_unit)
-        * timeout_multiplier
-))
+prediction_seconds = video_overhead_seconds + VideoUnits * seconds_per_video_unit
 ```
 
 For LLM:
 
 ```
-Timeout = ceil(clamp(
-    min_execution_timeout_seconds,
-    max_execution_timeout_seconds,
-    (
-        constant_seconds
-        + seconds_per_input_byte * LLMTextInputBytes
-        + seconds_per_output_token * LLMMaxNewTokens
-        + model_switch_seconds * model_switched
-        + seconds_per_image * LLMImageCount
-        + seconds_per_megapixel * (LLMImagePixels / 1000000)
-    ) * timeout_multiplier
-))
+prediction_seconds =
+    constant_seconds
+    + seconds_per_input_byte * LLMTextInputBytes
+    + seconds_per_output_token * LLMMaxNewTokens
+    + model_switch_seconds * model_switched
+    + seconds_per_image * LLMImageCount
+    + seconds_per_megapixel * (LLMImagePixels / 1000000)
 ```
 
 After selecting the node and before calculating Timeout, Relay MUST compare the node's in-memory model with the task's requested model exactly once: the in-memory model matches only when its cache hash equals the task's `RequestedModelCacheHash` and its model files cover the task's required model files. Relay MUST pass that result into Timeout calculation and persist the same value in `model_swtiched`. The switch term MUST affect dispatch Timeout only and MUST NOT change queue priority.
 
-If any selected record has not completed cold start, Relay MUST exclude its incomplete fitted parameters and use the maximum of the configured initial prediction and every selected ready record's complete prediction before applying `timeout_multiplier`, ceiling, and min/max clamp.
+Timeout and estimated completion time calculation MUST select coefficients for the selected execution `(GPUName, GPUVram)` and the task's exact `(TaskType, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` using the specific-GPU readiness and selection rule in [task_execution_parameters.md](./task_execution_parameters.md): use the exact GPU's ready record when ready (`ColdStart = false`), otherwise (`ColdStart = true`) use the configured `initial` parameters.
 
-Relay MUST write selected node, `StartTime`, selected execution GPU name, selected execution GPU VRAM, estimated execution completion time, computed `Timeout`, and `TaskStarted` in the same database update. The estimated execution completion time MUST equal `StartTime` plus the exact-GPU execution estimate used as the input to Timeout calculation before applying `timeout_multiplier`, ceiling, or min/max clamp. Parameter lookup and normal Timeout calculation MUST use the in-memory cache and MUST NOT query the calibration database.
+Relay MUST write selected node, `StartTime`, selected execution GPU name, selected execution GPU VRAM, estimated execution completion time, computed `Timeout`, and `TaskStarted` in the same database update. The estimated execution completion time MUST equal `StartTime` plus the execution prediction used as the input to Timeout calculation, before applying `timeout_multiplier`, ceiling, or min/max clamp. Parameter lookup and normal Timeout calculation MUST use the in-memory cache and MUST NOT query the calibration database.
 
 The persisted execution GPU and estimated completion time MUST remain immutable after task start. The creator-only batch status API specified in [task_batch_api.md](./task_batch_api.md) MUST return these values without reading the selected node's current mutable record.
 
@@ -76,7 +75,7 @@ Execution Timeout covers only the period from `TaskStarted` until score submissi
 
 When a selected Node neither submits a score nor reports a task error before the execution deadline, Relay aborts with `TaskAbortTimeout`. The contrast with protocol task-error reporting is specified in [task_error_reporting.md](./task_error_reporting.md).
 
-SDFT LoRA MUST retain its creator-supplied Timeout for the complete task lifecycle and MUST NOT enter execution-parameter calibration or the normal SD, LLM, and video staged timeout flow.
+SDFT LoRA MUST retain its creator-supplied Timeout for the complete task lifecycle and MUST NOT enter execution-parameter calibration, the per-type execution bounds, or the normal SD, LLM, and video staged timeout flow.
 
 ## Creator Validation Timeout
 

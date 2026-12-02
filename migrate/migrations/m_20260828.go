@@ -125,7 +125,7 @@ func deadlineAtForM20260828(task *inferenceTaskBatchFieldsForM20260828) (time.Ti
 			return time.Time{}, false
 		}
 		if relayOwned {
-			return task.CreateTime.Time.Add(time.Duration(config.GetConfig().TaskPricing.DefaultQueueTimeoutSeconds) * time.Second), true
+			return task.CreateTime.Time.Add(time.Duration(config.GetConfig().Task.Timeout.DefaultQueueTimeoutSeconds) * time.Second), true
 		}
 		return task.CreateTime.Time.Add(3*time.Minute + time.Duration(task.Timeout)*time.Second), true
 	case taskStatusStartedForM20260828, taskStatusParametersUploadedForM20260828:
@@ -135,7 +135,7 @@ func deadlineAtForM20260828(task *inferenceTaskBatchFieldsForM20260828) (time.Ti
 		return task.StartTime.Time.Add(time.Duration(task.Timeout) * time.Second), true
 	case taskStatusErrorReportedForM20260828, taskStatusScoreReadyForM20260828:
 		if relayOwned && task.ScoreReadyTime.Valid {
-			return task.ScoreReadyTime.Time.Add(time.Duration(config.GetConfig().TaskPricing.AppValidationTimeoutSeconds) * time.Second), true
+			return task.ScoreReadyTime.Time.Add(time.Duration(config.GetConfig().Task.Timeout.AppValidationTimeoutSeconds) * time.Second), true
 		}
 		if task.StartTime.Valid {
 			return task.StartTime.Time.Add(time.Duration(task.Timeout) * time.Second), true
@@ -143,7 +143,7 @@ func deadlineAtForM20260828(task *inferenceTaskBatchFieldsForM20260828) (time.Ti
 		return time.Time{}, false
 	case taskStatusValidatedForM20260828, taskStatusGroupValidatedForM20260828:
 		if relayOwned && task.ValidatedTime.Valid {
-			return task.ValidatedTime.Time.Add(time.Duration(config.GetConfig().TaskPricing.ResultUploadTimeoutSeconds) * time.Second), true
+			return task.ValidatedTime.Time.Add(time.Duration(config.GetConfig().Task.Timeout.ResultUploadTimeoutSeconds) * time.Second), true
 		}
 		if task.StartTime.Valid {
 			return task.StartTime.Time.Add(time.Duration(task.Timeout) * time.Second), true
