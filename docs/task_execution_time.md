@@ -16,7 +16,7 @@ GET /v2/models/video/execution-time
 
 All three endpoints MUST be public and MUST NOT require authentication.
 
-A request that names a model absent from `loaded_models` MUST still return coefficients. Relay MUST use matching calibration records when they exist and MUST use configured initial parameters when they do not. These endpoints MUST NOT return 404.
+A request that names a model absent from `loaded_models` MUST still return coefficients. Relay MUST use matching calibration records only after `RequiredModelFilesHash` is resolved as specified in [Model Files Resolution and Parameter Selection](#model-files-resolution-and-parameter-selection), and MUST use configured initial parameters when `RequiredModelFilesHash` cannot be resolved or no matching ready record exists. These endpoints MUST NOT return 404.
 
 ## Query Parameters
 

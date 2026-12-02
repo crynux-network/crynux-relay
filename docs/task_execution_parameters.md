@@ -62,7 +62,7 @@ Each valid sample MUST update both VRAM bounds without creating another row for 
 
 After the transaction that moves a task to `TaskStarted` commits, Relay MUST write the selected node's already-loaded `GPUName` and `GPUVram` to an independent in-memory execution GPU snapshot keyed by `TaskIDCommitment`. Relay MUST use the same node data already loaded by matching and MUST NOT add a node, task, or calibration database query for this write.
 
-The execution GPU snapshot store MUST remain enabled when task tracing is disabled. It MUST NOT use `task_tracing_duration_days`.
+The execution GPU snapshot store MUST remain enabled when task tracing is disabled. It MUST NOT use `task.history.task_tracing_duration_days`.
 
 Calibration MUST use the snapshot that records the GPU variant at execution start. If the snapshot is absent, Relay MUST skip the sample. Relay MUST NOT read the selected node's current row as a replacement. A missing snapshot MUST NOT affect task execution, validation, result upload, fees, QoS, or terminal-state processing.
 
