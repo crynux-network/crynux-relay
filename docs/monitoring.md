@@ -85,9 +85,9 @@ Prometheus output MUST remain in these base units. Grafana MUST multiply the LLM
 
 The `required_model_files_hash` label MUST be the lowercase hexadecimal encoding of the 32-byte `RequiredModelFilesHash`. The `quantization_config_hash` label MUST be the lowercase hexadecimal encoding of the 32-byte `QuantizationConfigHash`.
 
-An aggregate pricing key is initialized only when at least one ready record was selected for it, so aggregate metrics MUST NOT expose series for configured `initial` parameters.
+An aggregate pricing key is initialized only when at least one ready record qualifies for it. An initialized aggregate pricing key whose ready record count becomes zero MUST remain exposed with the configured `initial` parameters. Aggregate metrics MUST NOT expose series for a key that has never been initialized.
 
-GPU parameter grouping MUST use the complete model execution calibration key. `min_vram_requirement` and `max_vram_requirement` MUST expose the minimum and maximum task `MinVRAM` observed across valid samples on each series. Model architecture, scheduler, and auxiliary models MUST NOT be metric dimensions.
+GPU parameter grouping MUST use the complete model execution calibration key. `min_vram_requirement` and `max_vram_requirement` MUST expose the minimum and maximum task `MinVRAM` observed across valid samples on each series. When either label of a GPU record changes, Relay MUST remove every series of the previous label set before publishing the new series. Model architecture, scheduler, and auxiliary models MUST NOT be metric dimensions.
 
 The average candidate pool size for a task class is the PromQL expression `rate(relay_node_selection_candidates_sum[5m]) / rate(relay_node_selection_candidates_count[5m])` grouped by labels; Relay MUST NOT compute averages itself.
 

@@ -169,13 +169,21 @@ Relay MUST load all persisted GPU execution parameter records once at startup. R
 
 The in-memory cache MUST group records by the exact model configuration `(TaskType, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` and, inside each group, index each record by `(GPUName, GPUVram)`. Each record MUST be stored once. Each group MUST maintain the number of its ready records and the largest `GPUVram` among its ready records. Relay MUST update these two values when a record of the group is stored at startup and when a runtime sample changes the record's readiness. A `min_vram` selection MUST return the configured `initial` parameters without iterating the group when the group has no ready record or its largest ready `GPUVram` is below `min_vram`.
 
+Each model execution configuration group MUST be guarded by three independent locks:
+
+- The calibration lock MUST serialize the samples of the group together with the metric publication that follows each sample.
+- The metrics lock MUST serialize metric writes of the group and MUST guard the last published dynamic labels of each GPU record.
+- The state lock MUST guard the GPU records, the ready summary, and the aggregate keys. Specific-GPU reads, initialized aggregate-key reads, and `min_vram` reads with no qualifying ready record MUST acquire the state lock in read mode only. Initializing an aggregate key on first use MUST acquire the state lock in write mode.
+
+Relay MUST acquire these locks in the order calibration lock, metrics lock, state lock. Relay MUST NOT perform fitting, database access, or Prometheus operations while holding the state lock. Relay MUST NOT hold the group map lock while acquiring any group lock. Parameter reads MUST NOT acquire the calibration lock or wait for a fitting computation. Specific-GPU reads, initialized aggregate-key reads, and `min_vram` reads with no qualifying ready record MUST NOT acquire the metrics lock or wait for a metric write. Initializing an aggregate key on first use MUST release the state lock before acquiring the metrics lock to publish that aggregate's metric, so first-use initialization MAY wait for an in-progress metric write of the same group. Snapshot storage MUST use its own lock and MUST NOT be nested with any group lock.
+
 When a persisted record has an older SD formula version, Relay MUST preserve its video and LLM coefficients, fitting state, and sample counts, reset its SD fitting state and SD sample count, initialize SD `overhead_seconds` and `seconds_per_sd_pixel_step` from required production configuration, assign the current SD formula version, and mark the record dirty for the normal flush process.
 
 When a persisted record has an older video formula version, Relay MUST preserve its SD and LLM coefficients, fitting state, and sample counts, reset its video fitting state and video sample count, initialize `video_overhead_seconds` and `seconds_per_video_unit` from required production configuration, assign the current video formula version, and mark the record dirty for the normal flush process.
 
 When a persisted record has an older LLM formula version, Relay MUST preserve its SD and video coefficients, fitting state, and sample counts, reset its LLM fitting state and LLM sample count, initialize all six LLM coefficients from required production configuration, assign the current LLM formula version, and mark the record dirty for the normal flush process.
 
-Each valid sample MUST update in-memory parameters, fitting state, successful-sample count, and a dirty version. Relay MUST batch-upsert dirty records at the configured flush interval of one hour and MUST perform one bounded flush during normal shutdown. A failed flush MUST retain dirty records for retry. A concurrent update during a flush MUST remain dirty after that flush completes.
+Each valid sample MUST update in-memory parameters, fitting state, successful-sample count, and a dirty version. Relay MUST publish only the changed GPU record series and the changed aggregate series for each sample. Relay MUST perform a full reset and republish of calibration metrics only at startup. Relay MUST batch-upsert dirty records at the configured flush interval of one hour and MUST perform one bounded flush during normal shutdown. A failed flush MUST retain dirty records for retry. A concurrent update during a flush MUST remain dirty after that flush completes.
 
 Relay metrics MUST expose base units:
 

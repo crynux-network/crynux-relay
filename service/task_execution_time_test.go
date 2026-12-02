@@ -2,10 +2,14 @@ package service
 
 import (
 	"crynux_relay/config"
+	"crynux_relay/metrics"
 	"crynux_relay/models"
 	"fmt"
 	"math"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 func putTestCalibration(record models.GPUExecutionCalibration) {
@@ -13,16 +17,97 @@ func putTestCalibration(record models.GPUExecutionCalibration) {
 		empty := models.RequiredModelFilesHash(nil)
 		record.RequiredModelFilesHash = empty.Bytes()
 	}
-	globalTaskPricing.mu.Lock()
-	defer globalTaskPricing.mu.Unlock()
-	putCalibrationLocked(keyFromRecord(record), &cachedGPUCalibration{record: record})
+	storeTestCalibration(keyFromRecord(record), &cachedGPUCalibration{record: record})
+}
+
+func storeTestCalibration(key gpuCalibrationKey, cached *cachedGPUCalibration) {
+	if err := storeCalibration(key, cached); err != nil {
+		panic(err)
+	}
+}
+
+func storeTestSnapshot(taskIDCommitment string, snapshot executionGPUSnapshot) {
+	globalTaskPricing.snapshotsMu.Lock()
+	defer globalTaskPricing.snapshotsMu.Unlock()
+	globalTaskPricing.snapshots[taskIDCommitment] = snapshot
+}
+
+// commitTestCalibration commits cached through the same locks as a calibration
+// sample, so the GPU and aggregate metrics are published.
+func commitTestCalibration(key gpuCalibrationKey, cached *cachedGPUCalibration) error {
+	group := getOrCreateGroup(key.modelKey())
+	group.calibrationMu.Lock()
+	defer group.calibrationMu.Unlock()
+	return group.commit(key.hardwareKey(), cached)
+}
+
+func sdTestRecord(gpuName string, gpuVram uint64, modelName string, overhead, rate float64, samples uint64) models.GPUExecutionCalibration {
+	return models.GPUExecutionCalibration{
+		TaskType: models.TaskTypeSD, GPUName: gpuName, GPUVram: gpuVram,
+		ModelName: modelName, DType: "bfloat16",
+		RequiredModelFilesHash: models.RequiredModelFilesHash(nil).Bytes(),
+		SDOverheadSeconds:      overhead, SDFormulaVersion: sdFormulaVersion,
+		SecondsPerSDPixelStep: rate, SDSuccessSamples: samples,
+	}
+}
+
+func gaugeValue(t *testing.T, gauge prometheus.Gauge) float64 {
+	t.Helper()
+	value := &dto.Metric{}
+	if err := gauge.Write(value); err != nil {
+		t.Fatalf("write gauge: %v", err)
+	}
+	return value.GetGauge().GetValue()
+}
+
+func seriesCount(collector prometheus.Collector) int {
+	metricsCh := make(chan prometheus.Metric)
+	go func() {
+		collector.Collect(metricsCh)
+		close(metricsCh)
+	}()
+	count := 0
+	for range metricsCh {
+		count++
+	}
+	return count
+}
+
+func sdTestModelKey(modelName string) modelCalibrationKey {
+	return keyFromRecord(sdTestRecord("", 0, modelName, 0, 0, 0)).modelKey()
+}
+
+func aggregateMetricLabels(key modelCalibrationKey, vramDemand uint64) []string {
+	return []string{
+		key.modelName, key.dtype, key.requiredModelFilesHash.Hex(), key.quantizationConfigHash.Hex(),
+		fmt.Sprint(vramDemand),
+	}
+}
+
+func gpuMetricLabels(key modelCalibrationKey, record models.GPUExecutionCalibration) []string {
+	return []string{
+		metrics.TaskTypeLabel(key.taskType), record.GPUName, fmt.Sprint(record.GPUVram),
+		key.modelName, key.dtype, key.requiredModelFilesHash.Hex(), key.quantizationConfigHash.Hex(),
+		fmt.Sprint(record.MinVRAMRequirement), fmt.Sprint(record.MaxVRAMRequirement),
+	}
+}
+
+func requireNear(t *testing.T, name string, got, want float64) {
+	t.Helper()
+	if math.Abs(got-want) > 1e-9*math.Max(1, math.Abs(want)) {
+		t.Fatalf("%s: got %v, want %v", name, got, want)
+	}
 }
 
 func testCalibration(t *testing.T, key gpuCalibrationKey) *cachedGPUCalibration {
 	t.Helper()
-	globalTaskPricing.mu.RLock()
-	defer globalTaskPricing.mu.RUnlock()
-	cached, ok := lookupCalibrationLocked(key)
+	group := lookupGroup(key.modelKey())
+	if group == nil {
+		t.Fatalf("calibration record %+v not found", key)
+	}
+	group.stateMu.RLock()
+	defer group.stateMu.RUnlock()
+	cached, ok := group.byGPU[key.hardwareKey()]
 	if !ok {
 		t.Fatalf("calibration record %+v not found", key)
 	}
@@ -30,12 +115,14 @@ func testCalibration(t *testing.T, key gpuCalibrationKey) *cachedGPUCalibration 
 }
 
 func testCalibrations() []*cachedGPUCalibration {
-	globalTaskPricing.mu.RLock()
-	defer globalTaskPricing.mu.RUnlock()
 	result := make([]*cachedGPUCalibration, 0)
-	forEachCalibrationLocked(func(_ gpuCalibrationKey, cached *cachedGPUCalibration) {
-		result = append(result, cached)
-	})
+	for _, group := range calibrationGroups() {
+		group.stateMu.RLock()
+		for _, cached := range group.byGPU {
+			result = append(result, cached)
+		}
+		group.stateMu.RUnlock()
+	}
 	return result
 }
 
@@ -156,11 +243,8 @@ func TestMinVRAMPricingCachesAggregateOnlyForReadyRecords(t *testing.T) {
 	if parameters.sdOverhead != initial.sdOverhead || parameters.sdRate != initial.sdRate {
 		t.Fatalf("expected initial parameters without ready records, got %+v", parameters)
 	}
-	globalTaskPricing.mu.RLock()
-	aggregateCount := len(globalTaskPricing.aggregates)
-	globalTaskPricing.mu.RUnlock()
-	if aggregateCount != 0 {
-		t.Fatalf("initial parameters must not create aggregate entries, got %d", aggregateCount)
+	if count := testAggregateCount(); count != 0 {
+		t.Fatalf("initial parameters must not create aggregate entries, got %d", count)
 	}
 
 	putTestCalibration(models.GPUExecutionCalibration{
@@ -172,28 +256,29 @@ func TestMinVRAMPricingCachesAggregateOnlyForReadyRecords(t *testing.T) {
 	if parameters.sdOverhead != 20 || parameters.sdRate != 0.2 {
 		t.Fatalf("expected ready record parameters, got %+v", parameters)
 	}
-	globalTaskPricing.mu.RLock()
-	aggregateCount = len(globalTaskPricing.aggregates)
-	globalTaskPricing.mu.RUnlock()
-	if aggregateCount != 1 {
-		t.Fatalf("expected one aggregate entry for ready records, got %d", aggregateCount)
+	if count := testAggregateCount(); count != 1 {
+		t.Fatalf("expected one aggregate entry for ready records, got %d", count)
 	}
 }
 
 func testAggregateCount() int {
-	globalTaskPricing.mu.RLock()
-	defer globalTaskPricing.mu.RUnlock()
-	return len(globalTaskPricing.aggregates)
+	count := 0
+	for _, group := range calibrationGroups() {
+		group.stateMu.RLock()
+		count += len(group.aggregates)
+		group.stateMu.RUnlock()
+	}
+	return count
 }
 
 func testGroupReadySummary(t *testing.T, key modelCalibrationKey) (int, uint64) {
 	t.Helper()
-	globalTaskPricing.mu.RLock()
-	defer globalTaskPricing.mu.RUnlock()
-	group, ok := globalTaskPricing.records[key]
-	if !ok {
+	group := lookupGroup(key)
+	if group == nil {
 		t.Fatalf("model calibration group %+v not found", key)
 	}
+	group.stateMu.RLock()
+	defer group.stateMu.RUnlock()
 	return group.readyCount, group.maxReadyGPUVram
 }
 

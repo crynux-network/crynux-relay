@@ -16,6 +16,19 @@ func gaugeValue(t *testing.T, metric prometheus.Metric) float64 {
 	return value.GetGauge().GetValue()
 }
 
+func seriesCount(collector prometheus.Collector) int {
+	metricsCh := make(chan prometheus.Metric)
+	go func() {
+		collector.Collect(metricsCh)
+		close(metricsCh)
+	}()
+	count := 0
+	for range metricsCh {
+		count++
+	}
+	return count
+}
+
 func TestCalibrationMetricsKeepBaseUnits(t *testing.T) {
 	ResetTaskPricingCalibrationMetrics()
 	SetTaskPricingCalibration("sd", "sd-model", "auto", "files-a", "hash-a", 24, 30, 0.00004, 0, 0, [6]float64{})
@@ -60,5 +73,34 @@ func TestCalibrationMetricsSeparateModelFileSets(t *testing.T) {
 	}
 	if got := gaugeValue(t, GPUExecutionCalibrationSamples.WithLabelValues("sd", "A100", "40", "sd-model", "bfloat16", "files-b", "hash-q", "24", "24")); got != 11 {
 		t.Fatalf("expected files-b samples 11, got %g", got)
+	}
+}
+
+func TestDeleteGPUExecutionCalibrationRemovesOnlyMatchingSeries(t *testing.T) {
+	ResetTaskPricingCalibrationMetrics()
+	SetGPUExecutionCalibration("sd", "A100", 40, "sd-model", "bfloat16", "files-a", "hash-q", 8, 24, 15, 0.3, 0, 0, [6]float64{1, 2, 3, 4, 5, 6}, 10)
+	SetGPUExecutionCalibration("sd", "A100", 40, "sd-model", "bfloat16", "files-a", "hash-q", 8, 16, 15, 0.3, 0, 0, [6]float64{1, 2, 3, 4, 5, 6}, 10)
+
+	DeleteGPUExecutionCalibration("sd", "A100", 40, "sd-model", "bfloat16", "files-a", "hash-q", 8, 24)
+
+	checks := []struct {
+		name      string
+		collector prometheus.Collector
+		want      int
+	}{
+		{"sd overhead", GPUExecutionSDOverheadSeconds, 1},
+		{"sd rate", GPUExecutionSecondsPerSDPixelStep, 1},
+		{"video overhead", GPUExecutionVideoOverheadSeconds, 1},
+		{"video rate", GPUExecutionSecondsPerVideoUnit, 1},
+		{"llm coefficient", GPUExecutionLLMCoefficient, 6},
+		{"samples", GPUExecutionCalibrationSamples, 1},
+	}
+	for _, check := range checks {
+		if got := seriesCount(check.collector); got != check.want {
+			t.Fatalf("%s series count = %d, want %d", check.name, got, check.want)
+		}
+	}
+	if got := gaugeValue(t, GPUExecutionCalibrationSamples.WithLabelValues("sd", "A100", "40", "sd-model", "bfloat16", "files-a", "hash-q", "8", "16")); got != 10 {
+		t.Fatalf("expected remaining series samples 10, got %g", got)
 	}
 }

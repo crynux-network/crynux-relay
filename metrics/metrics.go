@@ -269,6 +269,9 @@ func ResetTaskPricingCalibrationMetrics() {
 	GPUExecutionCalibrationSamples.Reset()
 }
 
+// llmCoefficientNames are the coefficient label values of the LLM coefficient metrics, in llmExecutionParameters order.
+var llmCoefficientNames = []string{"constant", "text_input", "output", "model_switch", "image_count", "image_megapixel"}
+
 func SetTaskPricingCalibration(taskType, modelName, dtype, requiredModelFilesHash, quantizationConfigHash string, vramDemand uint64, sdOverhead, sdRate, videoOverhead, videoRate float64, llm [6]float64) {
 	vram := fmt.Sprint(vramDemand)
 	labels := []string{modelName, dtype, requiredModelFilesHash, quantizationConfigHash, vram}
@@ -283,22 +286,39 @@ func SetTaskPricingCalibration(taskType, modelName, dtype, requiredModelFilesHas
 		return
 	}
 	if taskType == "llm" {
-		for i, name := range []string{"constant", "text_input", "output", "model_switch", "image_count", "image_megapixel"} {
+		for i, name := range llmCoefficientNames {
 			TaskPricingLLMCoefficient.WithLabelValues(append([]string{name}, labels...)...).Set(llm[i])
 		}
 	}
 }
 
+func gpuExecutionLabels(taskType, gpuName string, gpuVram uint64, modelName, dtype, requiredModelFilesHash, quantizationConfigHash string, minVRAM, maxVRAM uint64) []string {
+	return []string{taskType, gpuName, fmt.Sprint(gpuVram), modelName, dtype, requiredModelFilesHash, quantizationConfigHash, fmt.Sprint(minVRAM), fmt.Sprint(maxVRAM)}
+}
+
 func SetGPUExecutionCalibration(taskType, gpuName string, gpuVram uint64, modelName, dtype, requiredModelFilesHash, quantizationConfigHash string, minVRAM, maxVRAM uint64, sdOverhead, sdRate, videoOverhead, videoRate float64, llm [6]float64, samples uint64) {
-	labels := []string{taskType, gpuName, fmt.Sprint(gpuVram), modelName, dtype, requiredModelFilesHash, quantizationConfigHash, fmt.Sprint(minVRAM), fmt.Sprint(maxVRAM)}
+	labels := gpuExecutionLabels(taskType, gpuName, gpuVram, modelName, dtype, requiredModelFilesHash, quantizationConfigHash, minVRAM, maxVRAM)
 	GPUExecutionSDOverheadSeconds.WithLabelValues(labels...).Set(sdOverhead)
 	GPUExecutionSecondsPerSDPixelStep.WithLabelValues(labels...).Set(sdRate)
 	GPUExecutionVideoOverheadSeconds.WithLabelValues(labels...).Set(videoOverhead)
 	GPUExecutionSecondsPerVideoUnit.WithLabelValues(labels...).Set(videoRate)
-	for i, name := range []string{"constant", "text_input", "output", "model_switch", "image_count", "image_megapixel"} {
+	for i, name := range llmCoefficientNames {
 		GPUExecutionLLMCoefficient.WithLabelValues(append([]string{name}, labels...)...).Set(llm[i])
 	}
 	GPUExecutionCalibrationSamples.WithLabelValues(labels...).Set(float64(samples))
+}
+
+// DeleteGPUExecutionCalibration removes every GPU calibration series of the given label set.
+func DeleteGPUExecutionCalibration(taskType, gpuName string, gpuVram uint64, modelName, dtype, requiredModelFilesHash, quantizationConfigHash string, minVRAM, maxVRAM uint64) {
+	labels := gpuExecutionLabels(taskType, gpuName, gpuVram, modelName, dtype, requiredModelFilesHash, quantizationConfigHash, minVRAM, maxVRAM)
+	GPUExecutionSDOverheadSeconds.DeleteLabelValues(labels...)
+	GPUExecutionSecondsPerSDPixelStep.DeleteLabelValues(labels...)
+	GPUExecutionVideoOverheadSeconds.DeleteLabelValues(labels...)
+	GPUExecutionSecondsPerVideoUnit.DeleteLabelValues(labels...)
+	for _, name := range llmCoefficientNames {
+		GPUExecutionLLMCoefficient.DeleteLabelValues(append([]string{name}, labels...)...)
+	}
+	GPUExecutionCalibrationSamples.DeleteLabelValues(labels...)
 }
 
 // ModelNodeCount is one relay_model_nodes entry: the distinct node counts of

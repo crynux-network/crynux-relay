@@ -13,11 +13,17 @@ Parameter readiness and candidate selection MUST follow [task_execution_paramete
 
 For a task with `RequiredGPU`, Relay MUST select coefficients for the specific GPU `(RequiredGPU, RequiredGPUVRAM)` and exact model execution configuration directly from the in-memory cache. Relay MUST NOT create or read a task-pricing aggregate key for this task.
 
-For a task without `RequiredGPU`, Relay MUST use an in-memory aggregate key `(TaskType, VRAMDemand, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)`. On first use, Relay MUST compute the coefficients using the minimum-VRAM selection rule in [task_execution_parameters.md](./task_execution_parameters.md) for `min_vram = VRAMDemand`. Relay MUST cache the resulting coefficients under that key only when at least one ready record was selected. When no ready record exists, Relay MUST use the configured `initial` parameters without creating the aggregate key.
+For a task without `RequiredGPU`, Relay MUST use an in-memory aggregate key `(TaskType, VRAMDemand, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)`. On first use, Relay MUST compute the coefficients using the minimum-VRAM selection rule in [task_execution_parameters.md](./task_execution_parameters.md) for `min_vram = VRAMDemand`. Relay MUST create and cache the aggregate key only when at least one ready record qualifies for it. When no ready record qualifies, Relay MUST use the configured `initial` parameters without creating the aggregate key. After an aggregate key exists, Relay MUST keep it when its ready record count later becomes zero, and MUST use the configured `initial` parameters while that count is zero.
 
 An initialized aggregate-key read MUST have O(1) complexity. Task creation MUST NOT query the calibration database or inspect the current live-node candidate set.
 
-When an exact GPU parameter record changes, Relay MUST immediately recompute every initialized aggregate key of the exact matching `(TaskType, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` whose `VRAMDemand <= GPUVram` from the currently ready GPU records. Keys with `VRAMDemand > GPUVram` or with a different model configuration MUST remain unchanged.
+When an exact GPU parameter record changes, Relay MUST update, within the same calibration operation, every initialized aggregate key of the exact matching `(TaskType, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)` whose `VRAMDemand <= GPUVram`. Relay MUST update each such key incrementally from the previous and new state of the changed record, without rescanning the calibration records:
+
+- A record that remains ready MUST replace its previous coefficients in the coefficient sum.
+- A record that becomes ready MUST add its coefficients to the sum and increment the ready record count.
+- A record that stops being ready MUST remove its previous coefficients from the sum and decrement the ready record count.
+
+After each change, Relay MUST recompute the mean from the sum and the ready record count. When the ready record count is zero, Relay MUST reset the sum to zero and MUST set the mean to the configured `initial` parameters. Keys with `VRAMDemand > GPUVram` or with a different model configuration MUST remain unchanged. The incremental mean MAY differ from a full recomputation over the same ready records by floating-point rounding error.
 
 Relay MUST NOT persist aggregate keys. After restart, Relay MUST recreate each aggregate key on first use from the restored exact GPU parameter cache.
 
