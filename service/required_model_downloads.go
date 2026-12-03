@@ -120,14 +120,40 @@ func EnsureRequiredModelDownloadsForOnlineNodes(ctx context.Context, db *gorm.DB
 	return nil
 }
 
+
 func requiredModelsMatchingVRAM(items []config.RequiredModelsByVRAMConfig, gpuVram uint64) []config.RequiredModelsByVRAMConfig {
 	matched := make([]config.RequiredModelsByVRAMConfig, 0, len(items))
-	for _, item := range items {
-		if gpuVram >= item.MinVRAM {
-			matched = append(matched, item)
+	for i, item := range items {
+		if gpuVram < item.MinVRAM {
+			continue
 		}
+		if item.Exclusive {
+			if upper, ok := nextVRAMTierAbove(items, i); ok && gpuVram >= upper {
+				continue
+			}
+		}
+		matched = append(matched, item)
 	}
 	return matched
+}
+
+// nextVRAMTierAbove returns the smallest MinVRAM greater than items[index].MinVRAM
+// among the entries with the same TaskType. The boolean is false when no such
+// entry exists.
+func nextVRAMTierAbove(items []config.RequiredModelsByVRAMConfig, index int) (uint64, bool) {
+	base := items[index]
+	var upper uint64
+	found := false
+	for _, other := range items {
+		if other.TaskType != base.TaskType || other.MinVRAM <= base.MinVRAM {
+			continue
+		}
+		if !found || other.MinVRAM < upper {
+			upper = other.MinVRAM
+			found = true
+		}
+	}
+	return upper, found
 }
 
 func requiredModelFilesFromConfig(files []config.RequiredModelFileEntryConfig) (entries []models.ModelFileEntry, exact, source []models.Hash32, err error) {

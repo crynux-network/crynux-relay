@@ -185,21 +185,6 @@ model_distribution:
   min_nodes: 1
   max_nodes: 10
   download_timeout_seconds: 1800
-  # Example (disabled by default): force-download a Diffusers base plus a GGUF
-  # - min_vram: 16
-  #   task_type: 0
-  #   model_files:
-  #     - source_type: huggingface
-  #       repository: qwen/qwen-image-2.1
-  #       revision: ""
-  #       format: diffusers
-  #       format_kwargs: {}
-  #     - source_type: huggingface
-  #       repository: unsloth/qwen-image-2.1-gguf
-  #       revision: ""
-  #       format: gguf
-  #       format_kwargs:
-  #         filename: qwen-image-2.1-Q4_K_M.gguf
   required_models_by_vram: []
 huggingface:
   api_base_url: "https://huggingface.co"
