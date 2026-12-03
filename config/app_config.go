@@ -39,12 +39,16 @@ type RequiredModelFileEntryConfig struct {
 }
 
 // RequiredModelsByVRAMConfig binds a minimum GPU VRAM to a required model file
-// set. Nodes with GPUVram >= MinVRAM receive DownloadModel events for the set
-// when their on-disk inventory does not already cover it, after join, after
-// capability synchronization, and once for online nodes at process startup.
+// set. Nodes receive DownloadModel events for the set when their on-disk
+// inventory does not already cover it, after join, after capability
+// synchronization, and once for online nodes at process startup. Without
+// Exclusive, the set is sent to every node with GPUVram >= MinVRAM. With
+// Exclusive, the set is sent only to nodes with GPUVram below the next higher
+// MinVRAM of the same TaskType.
 type RequiredModelsByVRAMConfig struct {
 	MinVRAM    uint64                         `mapstructure:"min_vram"`
 	TaskType   uint8                          `mapstructure:"task_type"`
+	Exclusive  bool                           `mapstructure:"exclusive"`
 	ModelFiles []RequiredModelFileEntryConfig `mapstructure:"model_files"`
 }
 

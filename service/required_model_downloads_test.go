@@ -390,3 +390,124 @@ func TestEnsureRequiredModelDownloadsForOnlineNodesReturnsError(t *testing.T) {
 		t.Fatal("expected error from canceled context")
 	}
 }
+
+func exclusiveLLMConfigItem(minVRAM uint64, repository, revision string) config.RequiredModelsByVRAMConfig {
+	item := requiredLLMConfigItem(minVRAM, repository, revision)
+	item.Exclusive = true
+	return item
+}
+
+func matchedMinVRAMs(items []config.RequiredModelsByVRAMConfig, gpuVram uint64) []uint64 {
+	matched := requiredModelsMatchingVRAM(items, gpuVram)
+	result := make([]uint64, 0, len(matched))
+	for _, item := range matched {
+		result = append(result, item.MinVRAM)
+	}
+	return result
+}
+
+func TestRequiredModelsMatchingVRAMExclusiveTiers(t *testing.T) {
+	items := []config.RequiredModelsByVRAMConfig{
+		exclusiveLLMConfigItem(24, "org/tier-24", "rev-1"),
+		exclusiveLLMConfigItem(32, "org/tier-32", "rev-1"),
+		requiredLLMConfigItem(80, "org/tier-80", "rev-1"),
+	}
+
+	tests := []struct {
+		gpuVram uint64
+		want    []uint64
+	}{
+		{gpuVram: 16, want: []uint64{}},
+		{gpuVram: 24, want: []uint64{24}},
+		{gpuVram: 31, want: []uint64{24}},
+		{gpuVram: 32, want: []uint64{32}},
+		{gpuVram: 48, want: []uint64{32}},
+		{gpuVram: 79, want: []uint64{32}},
+		{gpuVram: 80, want: []uint64{80}},
+		{gpuVram: 96, want: []uint64{80}},
+	}
+	for _, tt := range tests {
+		got := matchedMinVRAMs(items, tt.gpuVram)
+		if len(got) != len(tt.want) {
+			t.Fatalf("gpu %d: expected %v, got %v", tt.gpuVram, tt.want, got)
+		}
+		for i := range got {
+			if got[i] != tt.want[i] {
+				t.Fatalf("gpu %d: expected %v, got %v", tt.gpuVram, tt.want, got)
+			}
+		}
+	}
+}
+
+func TestRequiredModelsMatchingVRAMExclusiveWithoutHigherTier(t *testing.T) {
+	items := []config.RequiredModelsByVRAMConfig{
+		exclusiveLLMConfigItem(24, "org/top-24", "rev-1"),
+	}
+	if got := matchedMinVRAMs(items, 96); len(got) != 1 || got[0] != 24 {
+		t.Fatalf("expected exclusive top tier to match 96GB node, got %v", got)
+	}
+}
+
+func TestRequiredModelsMatchingVRAMExclusiveIgnoresOtherTaskType(t *testing.T) {
+	video := exclusiveLLMConfigItem(24, "org/video-24", "rev-1")
+	video.TaskType = uint8(models.TaskTypeVideo)
+	videoHigher := requiredLLMConfigItem(32, "org/video-32", "rev-1")
+	videoHigher.TaskType = uint8(models.TaskTypeVideo)
+	llmHigher := requiredLLMConfigItem(28, "org/llm-28", "rev-1")
+
+	items := []config.RequiredModelsByVRAMConfig{video, videoHigher, llmHigher}
+	got := matchedMinVRAMs(items, 30)
+	if len(got) != 2 || got[0] != 24 || got[1] != 28 {
+		t.Fatalf("expected video 24 exclusive and LLM 28 to match 30GB node, got %v", got)
+	}
+}
+
+func TestEnsureRequiredModelDownloadsExclusiveTiers(t *testing.T) {
+	initModelDistributionTest(t)
+	db := config.GetDB()
+	ctx := context.Background()
+
+	setRequiredModelsByVRAMForTest(t, []config.RequiredModelsByVRAMConfig{
+		exclusiveLLMConfigItem(24, "org/excl-24", "rev-1"),
+		requiredLLMConfigItem(32, "org/excl-32", "rev-1"),
+	})
+
+	mid := newDistributionTestNode("0xexcl-mid")
+	mid.GPUVram = 24
+	high := newDistributionTestNode("0xexcl-high")
+	high.GPUVram = 40
+	for _, node := range []models.Node{mid, high} {
+		if err := db.Create(&node).Error; err != nil {
+			t.Fatalf("create node: %v", err)
+		}
+	}
+
+	if err := EnsureRequiredModelDownloads(ctx, db, &mid); err != nil {
+		t.Fatalf("ensure mid: %v", err)
+	}
+	if err := EnsureRequiredModelDownloads(ctx, db, &high); err != nil {
+		t.Fatalf("ensure high: %v", err)
+	}
+	if count := countDownloadModelEvents(t); count != 2 {
+		t.Fatalf("expected one download per node, got %d", count)
+	}
+
+	exclusiveSet := models.DistributionKey([]models.Hash32{testModelFileHash(t, "org/excl-24", "rev-1")}, nil).Bytes()
+	sharedSet := models.DistributionKey([]models.Hash32{testModelFileHash(t, "org/excl-32", "rev-1")}, nil).Bytes()
+
+	midSelections, err := models.GetNodeModelDownloadSelectionsByNodeAddress(ctx, db, mid.Address)
+	if err != nil {
+		t.Fatalf("load mid selections: %v", err)
+	}
+	if len(midSelections) != 1 || !bytes.Equal(midSelections[0].ModelFileHash, exclusiveSet) {
+		t.Fatalf("expected 24GB node to receive only the exclusive 24 set, got %+v", midSelections)
+	}
+
+	highSelections, err := models.GetNodeModelDownloadSelectionsByNodeAddress(ctx, db, high.Address)
+	if err != nil {
+		t.Fatalf("load high selections: %v", err)
+	}
+	if len(highSelections) != 1 || !bytes.Equal(highSelections[0].ModelFileHash, sharedSet) {
+		t.Fatalf("expected 40GB node to receive only the 32 set, got %+v", highSelections)
+	}
+}
