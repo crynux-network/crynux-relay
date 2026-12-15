@@ -23,12 +23,13 @@ type ModelRuntimeConstraint struct {
 
 func (ModelRuntimeConstraint) TableName() string { return "model_runtime_constraints" }
 
-// GetModelRuntimeConstraint returns the cached constraint for repository and
-// revision. ok is false when no row exists.
-func GetModelRuntimeConstraint(ctx context.Context, db *gorm.DB, repository, revision string) (*ModelRuntimeConstraint, bool, error) {
+// GetModelRuntimeConstraint returns a cached constraint for the requested
+// repository and one of the supplied revisions.
+func GetModelRuntimeConstraint(ctx context.Context, db *gorm.DB, repository string, revisions ...string) (*ModelRuntimeConstraint, bool, error) {
 	var row ModelRuntimeConstraint
 	err := db.WithContext(ctx).
-		Where("repository = ? AND revision = ?", repository, revision).
+		Where("repository = ? AND revision IN ?", repository, revisions).
+		Order("revision ASC").
 		Take(&row).Error
 	if err == gorm.ErrRecordNotFound {
 		return nil, false, nil

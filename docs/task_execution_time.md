@@ -64,9 +64,11 @@ Relay MUST return 400 when:
 Relay MUST construct the required `ModelFileEntry` list from the base `model` (with `format = "diffusers"` for `sd` and `video`, and empty `format` for `llm`) plus any `components` entries, excluding LoRA. Relay MUST resolve `RequiredModelFilesHash` locally and MUST NOT make external HuggingFace HTTP requests:
 
 1. An entry with a `revision` MUST use that exact commit.
-2. For each entry whose `revision` is omitted, Relay MUST select the commit revision held by online (`Available` or `Busy`) nodes using the same `SelectNetworkModelFileRevision` rule used at task creation.
+2. For each entry whose `revision` is omitted, Relay MUST select a commit revision held by online (`Available` or `Busy`) nodes using the deterministic `SelectNetworkModelFileRevision` rule.
 3. When every entry resolves through steps 1 and 2, Relay MUST compute `RequiredModelFilesHash` from those exact model file hashes.
 4. When one or more entries without a `revision` are not held by any online node, Relay MUST return the configured `initial` coefficients. Relay MUST NOT select a revision from the `model_files` catalog or from calibration records.
+
+This deterministic rule MUST remain in use for public estimates when task creation uses weighted revision sampling. For a request that omits any revision, the returned coefficients are a reference estimate. Task creation may select a different set of commits, and queue priority and execution timeout use the model files pinned to the actual task.
 
 With the resolved `(TaskType, ModelName, DType, RequiredModelFilesHash, QuantizationConfigHash)`, Relay MUST select coefficients from the in-memory execution-parameter cache using the unified readiness and hardware selection rules specified in [task_execution_parameters.md](./task_execution_parameters.md):
 

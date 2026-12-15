@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -23,6 +24,59 @@ type OnlineNodeModelFileBySource struct {
 	NodeAddress   string
 	ModelFileHash []byte
 	CanonicalJSON JSONText
+}
+
+type OnlineTaskModelFile struct {
+	NodeAddress         string
+	ModelFileHash       []byte
+	ModelFileSourceHash []byte
+	CanonicalJSON       JSONText
+	FirstSeenAt         *time.Time
+	Status              NodeStatus
+	GPUName             string
+	GPUVram             uint64
+	MajorVersion        uint64
+	MinorVersion        uint64
+	PatchVersion        uint64
+	HealthBase          float64
+	HealthUpdatedAt     sql.NullTime
+	HealthExcluded      bool
+}
+
+// ListOnlineTaskModelFiles returns holders of the task's candidate files.
+func ListOnlineTaskModelFiles(ctx context.Context, db *gorm.DB, sources, exact []Hash32) ([]OnlineTaskModelFile, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	query := db.WithContext(ctx).Table("model_files AS f").
+		Select("nm.node_address, f.model_file_hash, f.model_file_source_hash, f.canonical_json, f.first_seen_at, n.status, n.gpu_name, n.gpu_vram, n.major_version, n.minor_version, n.patch_version, n.health_base, n.health_updated_at, n.health_excluded").
+		Joins("JOIN node_models AS nm ON nm.model_file_hash = f.model_file_hash").
+		Joins("JOIN nodes AS n ON n.address = nm.node_address").
+		Where("n.status IN ?", []NodeStatus{NodeStatusAvailable, NodeStatusBusy})
+
+	var rows []OnlineTaskModelFile
+	if len(sources) != 0 {
+		var candidates []OnlineTaskModelFile
+		if err := query.Session(&gorm.Session{}).Where("f.model_file_source_hash IN ?", modelFileQueryKeys(sources)).Find(&candidates).Error; err != nil {
+			return nil, err
+		}
+		rows = candidates
+	}
+	if len(exact) != 0 {
+		var candidates []OnlineTaskModelFile
+		if err := query.Session(&gorm.Session{}).Where("f.model_file_hash IN ?", modelFileQueryKeys(exact)).Find(&candidates).Error; err != nil {
+			return nil, err
+		}
+		rows = append(rows, candidates...)
+	}
+	return rows, nil
+}
+
+func modelFileQueryKeys(hashes []Hash32) [][]byte {
+	keys := make([][]byte, 0, len(hashes))
+	for _, hash := range hashes {
+		keys = append(keys, hash.Bytes())
+	}
+	return keys
 }
 
 // ListOnlineNodeModelFilesBySourceHash returns exact files of the given source

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
 
@@ -53,7 +54,8 @@ func SetHuggingFaceClientForTest(client *huggingface.Client) {
 // revision reuses a commit already held by Available or Busy nodes when one
 // exists; otherwise Relay resolves HuggingFace main. An explicit revision is
 // resolved to its commit SHA unless it is already a held commit.
-func PrepareTaskModelRequirements(ctx context.Context, db *gorm.DB, taskType models.TaskType, taskArgs string) (*models.TaskModelRequirements, error) {
+func PrepareTaskModelRequirements(ctx context.Context, db *gorm.DB, task *models.InferenceTask) (*models.TaskModelRequirements, error) {
+	taskType, taskArgs := task.TaskType, task.TaskArgs
 	requirements, err := models.DeriveTaskModelRequirements(taskArgs, taskType)
 	if err != nil {
 		return nil, errors.Join(ErrInvalidTaskModelArgs, err)
@@ -62,34 +64,104 @@ func PrepareTaskModelRequirements(ctx context.Context, db *gorm.DB, taskType mod
 	client := getHuggingFaceClient()
 	revisions := make(map[int]string)
 	for index, entry := range requirements.Entries {
-		if entry.Revision != "" {
-			if models.IsCommitSHA(entry.Revision) {
-				hash, err := entry.ModelFileHash()
-				if err != nil {
-					return nil, err
-				}
-				held, err := models.NodeModelExists(ctx, db, hash)
-				if err != nil {
-					return nil, err
-				}
-				if held {
-					continue
-				}
-			}
-			sha, err := client.ResolveRevision(ctx, entry.Repository, entry.Revision)
-			if err != nil {
-				return nil, hubValidationError(err)
-			}
-			revisions[index] = sha
+		if entry.Revision == "" {
 			continue
 		}
+		if models.IsCommitSHA(entry.Revision) {
+			hash, err := entry.ModelFileHash()
+			if err != nil {
+				return nil, err
+			}
+			held, err := models.NodeModelExists(ctx, db, hash)
+			if err != nil {
+				return nil, err
+			}
+			if held {
+				continue
+			}
+		}
+		sha, err := client.ResolveRevision(ctx, entry.Repository, entry.Revision)
+		if err != nil {
+			return nil, hubValidationError(err)
+		}
+		revisions[index] = sha
+	}
+	if err := requirements.ResolveRevisions(revisions); err != nil {
+		return nil, err
+	}
 
+	method, err := taskArgsQuantMethod(taskArgs)
+	if err != nil {
+		return nil, err
+	}
+	selectionTask := *task
+	selectionTask.RequireLinuxCuda = isTaskArgsLinuxCudaOnlyQuantMethod(method)
+	requireLinuxCuda := selectionTask.RequireLinuxCuda
+	platformResolved := requireLinuxCuda
+	resolvePlatform := func(revisions ...string) (bool, error) {
+		base := requirements.Entries[0]
+		required, err := resolveModelLinuxCuda(ctx, db, taskType, base.Repository, revisions...)
+		if err != nil {
+			return false, err
+		}
+		requireLinuxCuda, platformResolved = required, true
+		return required, nil
+	}
+	revisions, err = sampleTaskRevisions(ctx, db, &selectionTask, requirements.Entries, resolvePlatform)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		log.WithError(err).Warn("Task creation: weighted revision selection failed, using standard revision resolution")
+		revisions = nil
+	}
+	if revisions == nil {
+		revisions, err = resolveUnheldTaskRevisions(ctx, db, client, taskType, requirements.Entries)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := requirements.ResolveRevisions(revisions); err != nil {
+		return nil, err
+	}
+	files, err := requirements.ModelFiles()
+	if err != nil {
+		return nil, err
+	}
+	if err := models.UpsertModelFiles(ctx, db, files); err != nil {
+		return nil, err
+	}
+	if !platformResolved && len(requirements.Entries) != 0 {
+		if _, err := resolvePlatform(requirements.Entries[0].Revision); err != nil {
+			return nil, err
+		}
+	}
+	requirements.RequireLinuxCuda = requireLinuxCuda
+	return requirements, nil
+}
+
+func resolveUnheldTaskRevisions(ctx context.Context, db *gorm.DB, client *huggingface.Client, taskType models.TaskType, entries []models.ModelFileEntry) (map[int]string, error) {
+	revisions := make(map[int]string)
+	bySource := make(map[models.Hash32]string)
+	for index, entry := range entries {
+		if entry.Revision != "" {
+			continue
+		}
+		source, err := entry.ModelFileSourceHash()
+		if err != nil {
+			return nil, err
+		}
+		if revision, ok := bySource[source]; ok {
+			revisions[index] = revision
+			continue
+		}
 		selected, found, err := SelectNetworkModelFileRevision(ctx, db, entry)
 		if err != nil {
 			return nil, err
 		}
 		if found {
 			revisions[index] = selected.Revision
+			bySource[source] = selected.Revision
 			continue
 		}
 
@@ -105,26 +177,9 @@ func PrepareTaskModelRequirements(ctx context.Context, db *gorm.DB, taskType mod
 			return nil, hubValidationError(err)
 		}
 		revisions[index] = sha
+		bySource[source] = sha
 	}
-
-	if len(revisions) > 0 {
-		if err := requirements.ResolveRevisions(revisions); err != nil {
-			return nil, err
-		}
-	}
-	files, err := requirements.ModelFiles()
-	if err != nil {
-		return nil, err
-	}
-	if err := models.UpsertModelFiles(ctx, db, files); err != nil {
-		return nil, err
-	}
-	requireLinuxCuda, err := ResolveRequireLinuxCuda(ctx, db, taskType, taskArgs, requirements)
-	if err != nil {
-		return nil, err
-	}
-	requirements.RequireLinuxCuda = requireLinuxCuda
-	return requirements, nil
+	return revisions, nil
 }
 
 // validateEntryOnHub checks that the repository of a model entry exists.

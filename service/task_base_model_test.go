@@ -23,6 +23,11 @@ const (
 	testCommitD = "dddddddddddddddddddddddddddddddddddddddd"
 )
 
+func revisionTestTask(taskType models.TaskType, args string) *models.InferenceTask {
+	version, _ := models.ParseTaskArgsVersion(args)
+	return &models.InferenceTask{TaskType: taskType, TaskArgs: args, TaskVersion: version}
+}
+
 func newTaskBaseModelTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -123,7 +128,7 @@ func TestPrepareTaskModelRequirementsSkipsHubWhenNodeHasCommit(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", testCommitA))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", testCommitA)))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -148,7 +153,7 @@ func TestPrepareTaskModelRequirementsNormalizesUppercaseCommit(t *testing.T) {
 	})
 
 	upper := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", upper))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", upper)))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -171,7 +176,7 @@ func TestPrepareTaskModelRequirementsResolvesRevisionToCommit(t *testing.T) {
 		}
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", "main"))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "main")))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -189,7 +194,7 @@ func TestPrepareTaskModelRequirementsRejectsMissingRevision(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	})
 
-	_, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", "missing"))
+	_, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "missing")))
 	if !errors.Is(err, ErrInvalidBaseModel) {
 		t.Fatalf("expected ErrInvalidBaseModel, got %v", err)
 	}
@@ -201,7 +206,7 @@ func TestPrepareTaskModelRequirementsRejectsMissingHubModel(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	})
 
-	_, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("missing/model", ""))
+	_, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("missing/model", "")))
 	if !errors.Is(err, ErrInvalidBaseModel) {
 		t.Fatalf("expected ErrInvalidBaseModel, got %v", err)
 	}
@@ -213,7 +218,7 @@ func TestPrepareTaskModelRequirementsTemporaryOnHubOutage(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	})
 
-	_, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", ""))
+	_, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "")))
 	if !errors.Is(err, ErrBaseModelCheckUnavailable) {
 		t.Fatalf("expected ErrBaseModelCheckUnavailable, got %v", err)
 	}
@@ -239,7 +244,7 @@ func TestPrepareTaskModelRequirementsFreezesEmptyRevisionFromHubMain(t *testing.
 		}
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeSD, imageTaskArgs("org/sd", ""))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeSD, imageTaskArgs("org/sd", "")))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -266,7 +271,7 @@ func TestPrepareTaskModelRequirementsReusesSingleNetworkCommit(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", ""))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "")))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -276,7 +281,7 @@ func TestPrepareTaskModelRequirementsReusesSingleNetworkCommit(t *testing.T) {
 	assertExactCommit(t, requirements, "org/model", testCommitA)
 }
 
-func TestPrepareTaskModelRequirementsPrefersLoadedRevision(t *testing.T) {
+func TestPrepareTaskModelRequirementsFallbackPrefersLoadedRevision(t *testing.T) {
 	db := newTaskBaseModelTestDB(t)
 	fileA := testModelFile(t, "org/model", testCommitA)
 	fileB := testModelFile(t, "org/model", testCommitB)
@@ -292,7 +297,7 @@ func TestPrepareTaskModelRequirementsPrefersLoadedRevision(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", ""))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "")))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -302,7 +307,7 @@ func TestPrepareTaskModelRequirementsPrefersLoadedRevision(t *testing.T) {
 	assertExactCommit(t, requirements, "org/model", testCommitB)
 }
 
-func TestPrepareTaskModelRequirementsPrefersMoreDiskHolders(t *testing.T) {
+func TestPrepareTaskModelRequirementsFallbackPrefersMoreDiskHolders(t *testing.T) {
 	db := newTaskBaseModelTestDB(t)
 	fileA := testModelFile(t, "org/model", testCommitA)
 	fileB := testModelFile(t, "org/model", testCommitB)
@@ -315,14 +320,14 @@ func TestPrepareTaskModelRequirementsPrefersMoreDiskHolders(t *testing.T) {
 		t.Fatalf("unexpected hub call: %s", r.URL.Path)
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", ""))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "")))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
 	assertExactCommit(t, requirements, "org/model", testCommitB)
 }
 
-func TestPrepareTaskModelRequirementsStableHashTiebreak(t *testing.T) {
+func TestPrepareTaskModelRequirementsFallbackStableHashTiebreak(t *testing.T) {
 	db := newTaskBaseModelTestDB(t)
 	fileA := testModelFile(t, "org/model", testCommitA)
 	fileB := testModelFile(t, "org/model", testCommitB)
@@ -342,7 +347,7 @@ func TestPrepareTaskModelRequirementsStableHashTiebreak(t *testing.T) {
 		t.Fatalf("unexpected hub call: %s", r.URL.Path)
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", ""))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "")))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -373,7 +378,7 @@ func TestPrepareTaskModelRequirementsIgnoresOfflineNodes(t *testing.T) {
 		t.Fatalf("unexpected hub call: %s", r.URL.Path)
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", ""))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "")))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -395,7 +400,7 @@ func TestPrepareTaskModelRequirementsIgnoresNonCommitInventory(t *testing.T) {
 		}
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", ""))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "")))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -405,7 +410,7 @@ func TestPrepareTaskModelRequirementsIgnoresNonCommitInventory(t *testing.T) {
 func TestPrepareTaskModelRequirementsRejectsInvalidArgs(t *testing.T) {
 	db := newTaskBaseModelTestDB(t)
 
-	_, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, `{"version":"3.7.0"}`)
+	_, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, `{"version":"3.7.0"}`))
 	if !errors.Is(err, ErrInvalidTaskModelArgs) {
 		t.Fatalf("expected ErrInvalidTaskModelArgs, got %v", err)
 	}
@@ -420,8 +425,7 @@ func TestPrepareTaskModelRequirementsAcceptsAnyFormattedVersion(t *testing.T) {
 	})
 
 	requirements, err := PrepareTaskModelRequirements(
-		context.Background(), db, models.TaskTypeLLM,
-		`{"version":"9.1.0","model":"org/model","dtype":"float16","revision":"`+testCommitA+`"}`)
+		context.Background(), db, revisionTestTask(models.TaskTypeLLM, `{"version":"9.1.0","model":"org/model","dtype":"float16","revision":"`+testCommitA+`"}`))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -456,7 +460,7 @@ func TestPrepareTaskModelRequirementsAcceptsDiffusersComponentWithoutModelIndex(
 	})
 
 	taskArgs := `{"version":"3.7.0","base_model":{"name":"org/sd"},"components":{"vae":{"format":"diffusers","repo":"org/vae","format_kwargs":{}}},"dtype":"float16","prompt":"a cat"}`
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeSD, taskArgs)
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeSD, taskArgs))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -485,7 +489,7 @@ func TestPrepareTaskModelRequirementsRejectsBaseWithoutModelIndex(t *testing.T) 
 		})
 	})
 
-	_, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeSD, imageTaskArgs("org/vae-only", ""))
+	_, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeSD, imageTaskArgs("org/vae-only", "")))
 	if !errors.Is(err, ErrInvalidBaseModel) {
 		t.Fatalf("expected ErrInvalidBaseModel, got %v", err)
 	}
@@ -505,7 +509,7 @@ func TestPrepareTaskModelRequirementsResolvesExplicitBranchEvenWhenHeld(t *testi
 		}
 	})
 
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeLLM, llmTaskArgs("org/model", "main"))
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeLLM, llmTaskArgs("org/model", "main")))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}
@@ -535,7 +539,7 @@ func TestPrepareTaskModelRequirementsGGUFComponentEmptyRevision(t *testing.T) {
 	})
 
 	taskArgs := `{"version":"3.7.0","base_model":{"name":"org/sd"},"components":{"transformer":{"format":"gguf","repo":"org/gguf","format_kwargs":{"filename":"model.gguf"}}},"dtype":"float16","prompt":"a cat"}`
-	requirements, err := PrepareTaskModelRequirements(context.Background(), db, models.TaskTypeSD, taskArgs)
+	requirements, err := PrepareTaskModelRequirements(context.Background(), db, revisionTestTask(models.TaskTypeSD, taskArgs))
 	if err != nil {
 		t.Fatalf("expected preparation to pass: %v", err)
 	}

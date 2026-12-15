@@ -147,7 +147,14 @@ func CreateTask(c *gin.Context, in *TaskInputWithSignature) (*TaskResponse, erro
 		return nil, response.NewExceptionResponse(err)
 	}
 
-	requirements, err := service.PrepareTaskModelRequirements(c.Request.Context(), config.GetDB(), in.TaskType, in.TaskArgs)
+	requiredGPUVRAM := uint64(0)
+	if in.RequiredGPUVram != nil {
+		requiredGPUVRAM = *in.RequiredGPUVram
+	}
+	requirements, err := service.PrepareTaskModelRequirements(c.Request.Context(), config.GetDB(), &models.InferenceTask{
+		TaskType: in.TaskType, TaskArgs: in.TaskArgs, TaskVersion: taskVersion,
+		MinVRAM: *in.MinVram, RequiredGPU: requiredGPU, RequiredGPUVRAM: requiredGPUVRAM,
+	})
 	if err != nil {
 		return nil, modelRequirementsErrorResponse(err)
 	}
@@ -185,10 +192,6 @@ func CreateTask(c *gin.Context, in *TaskInputWithSignature) (*TaskResponse, erro
 	}
 	samplingSeed := hexutil.Encode(samplingSeedBytes)
 
-	requiredGPUVRAM := uint64(0)
-	if in.RequiredGPUVram != nil {
-		requiredGPUVRAM = *in.RequiredGPUVram
-	}
 	task := &models.InferenceTask{
 		TaskArgs:         in.TaskArgs,
 		TaskIDCommitment: in.TaskIDCommitment,

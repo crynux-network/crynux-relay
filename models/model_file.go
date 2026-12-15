@@ -274,11 +274,12 @@ func RequiredModelFilesHash(hashes []Hash32) Hash32 {
 
 // ModelFile is one row of the model_files catalog.
 type ModelFile struct {
-	ModelFileHash       []byte    `json:"model_file_hash" gorm:"type:binary(32);primaryKey"`
-	ModelFileSourceHash []byte    `json:"model_file_source_hash" gorm:"type:binary(32);not null;index"`
-	CanonicalJSON       JSONText  `json:"canonical_json" gorm:"type:json;not null"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
+	ModelFileHash       []byte     `json:"model_file_hash" gorm:"type:binary(32);primaryKey"`
+	ModelFileSourceHash []byte     `json:"model_file_source_hash" gorm:"type:binary(32);not null;index"`
+	CanonicalJSON       JSONText   `json:"canonical_json" gorm:"type:json;not null"`
+	FirstSeenAt         *time.Time `json:"-" gorm:"precision:3"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 // NewModelFile builds the catalog row of an exact entry.
@@ -312,6 +313,26 @@ func UpsertModelFiles(ctx context.Context, db *gorm.DB, files []ModelFile) error
 	dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	return db.WithContext(dbCtx).Clauses(clause.OnConflict{DoNothing: true}).Create(&files).Error
+}
+
+// RecordReportedModelFiles preserves the first accepted on-disk report.
+func RecordReportedModelFiles(ctx context.Context, db *gorm.DB, files []ModelFile) error {
+	if len(files) == 0 {
+		return nil
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	reported := append([]ModelFile(nil), files...)
+	for i := range reported {
+		reported[i].FirstSeenAt = &now
+	}
+	dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return db.WithContext(dbCtx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "model_file_hash"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"first_seen_at": gorm.Expr("COALESCE(first_seen_at, ?)", now),
+		}),
+	}).Create(&reported).Error
 }
 
 // GetModelFiles loads catalog rows by exact hash.
