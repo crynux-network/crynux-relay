@@ -121,7 +121,7 @@ func replaceNodeModelFiles(ctx context.Context, tx *gorm.DB, address string, fil
 	if err != nil {
 		return err
 	}
-	if err := models.UpsertModelFiles(ctx, tx, files); err != nil {
+	if err := models.RecordReportedModelFiles(ctx, tx, files); err != nil {
 		return err
 	}
 	reportedHashes, err := modelFileHashes(files)
@@ -226,7 +226,7 @@ func AddNodeModelFile(ctx context.Context, db *gorm.DB, address string, file mod
 			if node.Status == models.NodeStatusQuit {
 				return ErrNodeModelStateIllegal
 			}
-			if err := models.UpsertModelFiles(ctx, tx, []models.ModelFile{file}); err != nil {
+			if err := models.RecordReportedModelFiles(ctx, tx, []models.ModelFile{file}); err != nil {
 				return err
 			}
 			_, err = models.GetNodeModel(ctx, tx, address, hash)

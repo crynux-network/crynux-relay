@@ -124,29 +124,32 @@ func ResolveRequireLinuxCuda(
 	if isTaskArgsLinuxCudaOnlyQuantMethod(method) {
 		return true, nil
 	}
-
-	switch taskType {
-	case models.TaskTypeLLM:
-		if len(requirements.Entries) == 0 {
-			return false, nil
-		}
-		entry := requirements.Entries[0]
-		return resolveHubLinuxCudaConstraint(ctx, db, "llm", entry.Repository, entry.Revision, detectLLMLinuxCuda)
-	case models.TaskTypeSD, models.TaskTypeSDFTLora:
-		if len(requirements.Entries) == 0 {
-			return false, nil
-		}
-		entry := requirements.Entries[0]
-		return resolveHubLinuxCudaConstraint(ctx, db, "sd", entry.Repository, entry.Revision, detectSDNunchakuLinuxCuda)
-	case models.TaskTypeVideo:
-		if len(requirements.Entries) == 0 {
-			return false, nil
-		}
-		entry := requirements.Entries[0]
-		return resolveHubLinuxCudaConstraint(ctx, db, "video", entry.Repository, entry.Revision, detectVideoLinuxCuda)
-	default:
+	if len(requirements.Entries) == 0 {
 		return false, nil
 	}
+	entry := requirements.Entries[0]
+	return resolveModelLinuxCuda(ctx, db, taskType, entry.Repository, entry.Revision)
+}
+
+func modelLinuxCudaDetector(taskType models.TaskType) (string, hubLinuxCudaDetector) {
+	switch taskType {
+	case models.TaskTypeLLM:
+		return "llm", detectLLMLinuxCuda
+	case models.TaskTypeSD, models.TaskTypeSDFTLora:
+		return "sd", detectSDNunchakuLinuxCuda
+	case models.TaskTypeVideo:
+		return "video", detectVideoLinuxCuda
+	default:
+		return "", nil
+	}
+}
+
+func resolveModelLinuxCuda(ctx context.Context, db *gorm.DB, taskType models.TaskType, repository string, revisions ...string) (bool, error) {
+	kind, detect := modelLinuxCudaDetector(taskType)
+	if detect == nil {
+		return false, nil
+	}
+	return resolveHubLinuxCudaConstraint(ctx, db, kind, repository, revisions, detect)
 }
 
 type hubLinuxCudaDetector func(ctx context.Context, client *huggingface.Client, repository, revision string) (bool, string, error)
@@ -154,33 +157,36 @@ type hubLinuxCudaDetector func(ctx context.Context, client *huggingface.Client, 
 func resolveHubLinuxCudaConstraint(
 	ctx context.Context,
 	db *gorm.DB,
-	kind, repository, revision string,
+	kind, repository string,
+	revisions []string,
 	detect hubLinuxCudaDetector,
 ) (bool, error) {
-	if strings.TrimSpace(revision) == "" {
-		revision = "main"
+	if len(revisions) == 0 || (len(revisions) == 1 && strings.TrimSpace(revisions[0]) == "") {
+		revisions = []string{"main"}
 	}
-	memKey := runtimeConstraintCacheKey(kind, repository, revision)
-	if entry, ok := getRuntimeConstraintMemory(memKey); ok {
-		return entry.requireLinuxCuda, nil
+	for _, revision := range revisions {
+		if entry, ok := getRuntimeConstraintMemory(runtimeConstraintCacheKey(kind, repository, revision)); ok {
+			return entry.requireLinuxCuda, nil
+		}
 	}
 
-	row, ok, err := models.GetModelRuntimeConstraint(ctx, db, repository, revision)
+	row, ok, err := models.GetModelRuntimeConstraint(ctx, db, repository, revisions...)
 	if err != nil {
 		return false, err
 	}
 	if ok {
-		putRuntimeConstraintMemory(memKey, row.RequireLinuxCuda, row.Source, hubCacheTTL())
+		putRuntimeConstraintMemory(runtimeConstraintCacheKey(kind, repository, row.Revision), row.RequireLinuxCuda, row.Source, hubCacheTTL())
 		return row.RequireLinuxCuda, nil
 	}
 
 	client := getHuggingFaceClient()
+	revision := revisions[0]
 	requireLinuxCuda, source, err := detect(ctx, client, repository, revision)
 	if err != nil {
 		return false, hubValidationError(err)
 	}
 
-	putRuntimeConstraintMemory(memKey, requireLinuxCuda, source, hubCacheTTL())
+	putRuntimeConstraintMemory(runtimeConstraintCacheKey(kind, repository, revision), requireLinuxCuda, source, hubCacheTTL())
 	if err := models.UpsertModelRuntimeConstraint(ctx, db, &models.ModelRuntimeConstraint{
 		Repository:       repository,
 		Revision:         revision,

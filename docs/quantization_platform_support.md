@@ -32,7 +32,7 @@ Relay MUST set the flag to true when any of the following holds:
 
 TaskArgs methods `bitsandbytes`, `fp8`, empty, or null MUST NOT set the flag by themselves.
 
-When TaskArgs already requires Linux CUDA, Relay MAY skip Hub detection for the flag. When TaskArgs does not, Relay MUST consult the cache and, on a miss, fetch the light Hub JSON files above. A Hub outage or missing cache entry in that case MUST fail task creation with the same permanent or temporary classification used for Hub model validation.
+When TaskArgs already requires Linux CUDA, Relay MAY skip Hub detection for the flag. When TaskArgs does not, Relay MUST consult the cache and, on a miss, fetch the light Hub JSON files above. If detection required to validate the selected files fails, Relay MUST use the same permanent or temporary error classification used for Hub model validation.
 
 ## Cache
 
@@ -42,6 +42,10 @@ Hub detection results MUST be cached:
 2. Persistent `model_runtime_constraints` rows keyed by repository and revision, storing `require_linux_cuda`, detection source, and timestamps.
 
 Create MUST read the persistent cache before Hub. A successful Hub detection MUST write both caches. When on-disk inventory already holds the weights and create skips Hub weight or revision validation, Relay MUST still resolve `RequireLinuxCuda` from cache or a light config fetch.
+
+For revision sampling, Relay MUST resolve the base model's platform constraint before computing weights from eligible file holders. A task-level Linux CUDA requirement takes precedence. An explicit base revision uses the exact-revision lookup. When the base revision is omitted, Relay MUST check the process-local cache for the base revisions present in the complete file sets under consideration. If none is cached in memory, Relay MUST look for a persisted result for any of those revisions in one query. Only a miss in both caches triggers a Hub lookup for one candidate revision. Relay applies that model-level result to all revision candidates for the task and stores it on the task after selection.
+
+Platform detection for a candidate used solely to compute revision weights is best effort. If it fails, Relay MUST continue with standard revision resolution as specified in [Required Model File Set](./model_distribution.md#required-model-file-set), then determine the platform constraint for the selected base revision under the regular task-creation rules.
 
 ## Task Creation, Matching, and Distribution
 

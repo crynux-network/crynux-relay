@@ -277,7 +277,7 @@ func createBatchItem(ctx context.Context, in TaskInput, address string) BatchCre
 		result.Outcome, result.Error = "temporary_error", err.Error()
 		return result
 	}
-	requirements, err := service.PrepareTaskModelRequirements(ctx, config.GetDB(), candidate.TaskType, candidate.TaskArgs)
+	requirements, err := service.PrepareTaskModelRequirements(ctx, config.GetDB(), candidate)
 	if err != nil {
 		if errors.Is(err, service.ErrInvalidTaskModelArgs) || errors.Is(err, service.ErrInvalidBaseModel) {
 			result.Outcome, result.Error = "permanent_error", err.Error()

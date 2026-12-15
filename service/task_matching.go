@@ -117,14 +117,19 @@ func filterIndexEntriesForTask(task *models.InferenceTask, entries []*NodeIndexE
 }
 
 func filterIndexEntriesForTaskAt(task *models.InferenceTask, entries []*NodeIndexEntry, now time.Time) []*NodeIndexEntry {
+	return filterTaskNodeCapabilities(task, entries, now, false)
+}
+
+func filterTaskNodeCapabilities(task *models.InferenceTask, entries []*NodeIndexEntry, now time.Time, includeBusy bool) []*NodeIndexEntry {
 	taskVersionNumbers := task.VersionNumbers()
 	excludeDarwin := isTaskDarwinExcluded(task.TaskType)
 	filtered := make([]*NodeIndexEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Status != models.NodeStatusAvailable || entry.HasCurrentTask {
+		idle := entry.Status == models.NodeStatusAvailable && !entry.HasCurrentTask
+		if !idle && !(includeBusy && entry.Status == models.NodeStatusBusy) {
 			continue
 		}
-		node := entry.scoreNode()
+		node := models.Node{HealthBase: entry.HealthBase, HealthUpdatedAt: entry.HealthUpdatedAt, HealthExcluded: entry.HealthExcluded}
 		if IsHealthExcluded(&node, now) {
 			continue
 		}
