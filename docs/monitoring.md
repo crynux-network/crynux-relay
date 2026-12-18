@@ -117,11 +117,17 @@ When `GET /v1/inference_tasks/:task_id_commitment` is called by a signer equal t
 
 `delivered_time` distinguishes tasks the node never fetched from tasks the node fetched but never finished.
 
+### Node task status
+
+`GET /v2/node/:address/task` returns only `data.task_id_commitment` and the numeric `data.status`. A current-task poll reads both in one database snapshot. Both fields are null when there is no current task. With the optional `task_id_commitment` query parameter, Relay returns that task only to its selected node. A missing task returns the validation error `Task not found`. This lookup does not refresh node liveness. Neither query loads task arguments or records delivery.
+
+Both forms require `timestamp` and `signature` query parameters. The node signs the canonical object containing `action` (the constant `get_node_task`), `address`, and, only for a specific task, `task_id_commitment`. The signing address MUST match the path address.
+
 ### Node `last_seen_time`
 
 The `nodes` table carries a nullable `last_seen_time` column recording the last time the node polled Relay for its current task.
 
-`GET /v1/nodes/:address/task` MUST refresh `last_seen_time`. Nodes poll every second, so the database write MUST be throttled through an in-memory per-node map to at most one write per node per 60 seconds. A `last_seen_time` write failure MUST be logged and MUST NOT fail the poll request.
+`GET /v1/node/:address/task` and `GET /v2/node/:address/task` without a task ID MUST refresh `last_seen_time`. Nodes poll every second, so the database write MUST be throttled through an in-memory per-node map to at most one write per node per 60 seconds. A `last_seen_time` write failure MUST be logged and MUST NOT fail the poll request.
 
 ## Source Files
 
@@ -136,7 +142,7 @@ The `nodes` table carries a nullable `last_seen_time` column recording the last 
 | `service/model_distribution.go` | Model download dispatch, completion, and expiration counters |
 | `service/node_last_seen.go` | Throttled node `last_seen_time` refresh |
 | `api/v1/inference_tasks/get_task_by_id.go` | Task delivery recording on node fetch |
-| `api/v1/nodes/get_node_task.go` | Node last-seen refresh on task poll |
+| `api/v1/nodes/get_node_task.go`, `api/v2/nodes/get_node_task.go` | Node last-seen refresh on task poll |
 | `migrate/migrations/m_20260712.go` | `delivered_time` and `last_seen_time` columns |
 | `migrate/migrations/m_20260717.go` | `min_vram` column on `node_model_download_selections` |
 | `migrate/migrations/m_20260817.go` | Frozen task model configuration and model-keyed calibration schema |

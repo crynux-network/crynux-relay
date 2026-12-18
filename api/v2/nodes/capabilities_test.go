@@ -2,10 +2,10 @@ package nodes
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"crynux_relay/config"
 	"crynux_relay/models"
 	"crynux_relay/service"
+	"crypto/ecdsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -174,6 +174,11 @@ func testNodeAddress(t *testing.T) string {
 
 func signNodeTestInput(t *testing.T, input interface{}) (int64, string) {
 	t.Helper()
+	return signNodeTestInputWithKey(t, input, testNodePrivateKey(t))
+}
+
+func signNodeTestInputWithKey(t *testing.T, input interface{}, key *ecdsa.PrivateKey) (int64, string) {
+	t.Helper()
 	timestamp := time.Now().Unix()
 	data, err := json.Marshal(input)
 	if err != nil {
@@ -188,7 +193,7 @@ func signNodeTestInput(t *testing.T, input interface{}) (int64, string) {
 		t.Fatalf("failed to marshal canonical input: %v", err)
 	}
 	hash := crypto.Keccak256Hash(append(data, []byte(strconv.FormatInt(timestamp, 10))...))
-	signature, err := crypto.Sign(hash.Bytes(), testNodePrivateKey(t))
+	signature, err := crypto.Sign(hash.Bytes(), key)
 	if err != nil {
 		t.Fatalf("failed to sign input: %v", err)
 	}

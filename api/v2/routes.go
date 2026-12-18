@@ -79,6 +79,11 @@ func InitRoutes(r *fizz.Fizz) {
 	}, middleware.JWTOrSignatureAuthMiddleware(func(c *gin.Context) interface{} {
 		return nodes.GetNodeInput{Address: c.Param("address")}
 	}), tonic.Handler(nodes.GetNode, 200))
+	nodeGroup.GET("/:address/task", []fizz.OperationOption{
+		fizz.ID("node_task_v2"),
+		fizz.Summary("Get current or specified task status for the signing node"),
+		fizz.Response("400", "validation errors", response.ValidationErrorResponse{}, nil, nil),
+	}, tonic.Handler(nodes.GetNodeTask, 200))
 	nodeGroup.GET("/:address/qos/tracing", []fizz.OperationOption{
 		fizz.ID("node_qos_tracing_v2"),
 		fizz.Summary("Get node QoS tracing events"),
