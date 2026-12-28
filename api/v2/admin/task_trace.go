@@ -231,7 +231,8 @@ func (b *taskTraceBuilder) build(ctx context.Context, db *gorm.DB) (TaskTraceDat
 	}
 	if b.task.Status == models.TaskEndAborted {
 		switch b.task.AbortReason {
-		case models.TaskAbortTimeout, models.TaskAbortCreatorValidationTimeout, models.TaskAbortResultUploadTimeout:
+		case models.TaskAbortTimeout, models.TaskAbortQueueTimeout, models.TaskAbortExecutionTimeout,
+			models.TaskAbortCreatorValidationTimeout, models.TaskAbortResultUploadTimeout:
 			data.FinalTimeoutReason = b.task.AbortReason
 		}
 	}
@@ -693,6 +694,9 @@ func (b *taskTraceBuilder) addTaskAborted() {
 	case models.TaskAbortResultUploadTimeout:
 		details["fee_handling"] = "refund"
 		details["node_health_effect"] = "result_upload_penalty"
+	case models.TaskAbortExecutionTimeout:
+		details["fee_handling"] = "refund"
+		details["node_health_effect"] = "execution_penalty"
 	case models.TaskAbortTimeout:
 		details["fee_handling"] = "refund"
 		if hasLastStatus && lastStatus == models.TaskQueued {

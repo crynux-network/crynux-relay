@@ -85,6 +85,7 @@ Target trace data:
 - Abort:
   - Timestamp: explicit task aborted time whenever any intermediate step ends with `TaskEndAborted`.
   - Details: exact abort reason, abort issuer, last status before abort, selected node when available, timeout phase, waiting party, expired deadline, refund or income event classification, node health effect, and `nodeFinishTask` time when applicable.
+  - Details: `TaskAbortQueueTimeout` (12) means a refund without a node penalty. `TaskAbortExecutionTimeout` (13) means a refund with the execution-timeout health penalty.
   - Details: `TaskAbortCreatorValidationTimeout` MUST be labeled as creator protocol failure and node-occupancy compensation. It MUST NOT be labeled as validated, correct, or successful.
   - Details: `TaskAbortResultUploadTimeout` MUST be labeled as creator refund and node-attributed health penalty.
   - Duration: time from the previous lifecycle step to abort, plus total task lifetime from create time to abort.

@@ -256,7 +256,7 @@ func TestAssignValidationGroupQosScoresAllTimeoutTasksDoNotContribute(t *testing
 func TestAssignValidationGroupQosScoresTwoTimeoutsStillPenalizeLongTerm(t *testing.T) {
 	tasks := []*models.InferenceTask{
 		newValidationGroupTask(models.TaskScoreReady, models.TaskAbortReasonNone, "node-a"),
-		newValidationGroupTask(models.TaskEndAborted, models.TaskAbortTimeout, "node-b"),
+		newValidationGroupTask(models.TaskEndAborted, models.TaskAbortExecutionTimeout, "node-b"),
 		newValidationGroupTask(models.TaskEndAborted, models.TaskAbortTimeout, "node-c"),
 	}
 

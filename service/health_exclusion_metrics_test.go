@@ -80,6 +80,7 @@ func createHealthExclusionTimeoutFixture(t *testing.T, healthBase float64, alrea
 
 func TestSetTaskStatusEndAbortedIncrementsHealthExcludedEvent(t *testing.T) {
 	task, _ := createHealthExclusionTimeoutFixture(t, 0.5, false)
+	task.AbortReason = models.TaskAbortExecutionTimeout
 	db := config.GetDB()
 
 	beforeExcluded := nodeEventCounterValue(t, "health_excluded")

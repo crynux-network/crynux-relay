@@ -173,7 +173,7 @@ When only 2 of 3 tasks finished (the third was aborted before scoring):
 When fewer than 2 tasks finished, no comparison is possible. A single finished task MUST be aborted with reason `TaskAbortGroupTimeout`; its result is not judged incorrect and the task fee is refunded to the creator.
 
 Long-term QoS scoring for tasks already in `TaskEndAborted` follows these rules:
-- If the group contains at least one non-aborted task, each task aborted due to `TaskAbortTimeout` MUST contribute a Task QoS score of `0` to its selected node's long-term QoS rolling average.
+- If the group contains at least one non-aborted task, each assigned task aborted due to `TaskAbortExecutionTimeout` or `TaskAbortTimeout` MUST contribute a Task QoS score of `0` to its selected node's long-term QoS rolling average.
 - If all 3 tasks in the group are already aborted, all 3 Task QoS scores MUST be treated as NULL and MUST NOT update any node's long-term QoS rolling average.
 
 A task reaching `EndInvalidated` enters the configured slash path for its assigned node. Passive slash mode records pending review evidence, and active mode triggers the node slash through `SlashNode`. The passive slash flow, evidence model, pending review states, and admin approval path are specified in `passive_slash_model.md`.
@@ -232,7 +232,9 @@ Tasks can be aborted for several reasons:
 
 | Abort Reason | Description |
 |-------------|-------------|
-| `TaskAbortTimeout` | The task exceeded its queue deadline or node execution deadline. |
+| `TaskAbortQueueTimeout` (12) | An ordinary task reached its queue deadline before node assignment. |
+| `TaskAbortExecutionTimeout` (13) | An assigned Node did not submit a score or report a task error by the execution deadline. |
+| `TaskAbortTimeout` (1) | SDFT timeout or a legacy timeout record. |
 | `TaskAbortCreatorCancelled` | The creator cancelled a task while it was still `TaskQueued`. |
 | `TaskAbortCreatorValidationTimeout` | The creator did not complete validation while the task was `TaskScoreReady` or `TaskErrorReported`. |
 | `TaskAbortResultUploadTimeout` | The selected node did not upload the validated result before the result-upload deadline. |
@@ -246,7 +248,7 @@ The public `POST /v1/inference_tasks/:task_id_commitment/abort_reason` API MUST 
 
 `TaskAbortCreatorValidationTimeout` MUST keep the task aborted and MUST distribute its fee by the successful-task split because the creator failed to complete the protocol while the node remained occupied. The payment compensates node occupancy and MUST NOT indicate that Relay verified the score or error report as correct. This rule MUST apply to both `TaskScoreReady` and `TaskErrorReported`. Relay MUST NOT assign validation rank, update group `Q_long`, apply a node penalty, apply a result-upload success boost, or slash a node for this timeout.
 
-Every other aborted reason MUST refund the task fee. A node execution `TaskAbortTimeout` and `TaskAbortResultUploadTimeout` MUST apply the corresponding node health penalty and health exclusion rule. Short-term health MUST NOT permanently kick out a node. Permanent QoS kickout MUST depend only on the long-term QoS condition after the required sample count. Queue timeout and creator cancellation MUST NOT penalize a node. Complete deadline, fee, Node Busy, and finish behavior is specified in [task_timeout.md](./task_timeout.md).
+Every other aborted reason MUST refund the task fee. A node execution timeout (`TaskAbortExecutionTimeout` or execution-stage `TaskAbortTimeout`) and `TaskAbortResultUploadTimeout` MUST apply the corresponding node health penalty and health exclusion rule. Short-term health MUST NOT permanently kick out a node. Permanent QoS kickout MUST depend only on the long-term QoS condition after the required sample count. Queue timeout and creator cancellation MUST NOT penalize a node. Complete deadline, fee, Node Busy, and finish behavior is specified in [task_timeout.md](./task_timeout.md).
 
 ## Error Reporting in Validation
 

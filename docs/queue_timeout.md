@@ -64,4 +64,4 @@ Queue priority MUST NOT alter that deadline. Matching MUST skip a queued task wh
 
 ## Expiration
 
-When the queue deadline expires while status remains `TaskQueued`, Relay MUST end the task as `TaskEndAborted` with `TaskAbortTimeout`, MUST refund the task fee in full, MUST NOT create task income, and MUST NOT penalize a node. Complete expiration effects are specified in [task_timeout.md](./task_timeout.md).
+When the queue deadline for an ordinary task expires while status remains `TaskQueued`, Relay MUST end the task as `TaskEndAborted` with `TaskAbortQueueTimeout`, MUST refund the task fee in full, MUST NOT create task income, and MUST NOT penalize a node. Complete expiration effects are specified in [task_timeout.md](./task_timeout.md).

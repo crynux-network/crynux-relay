@@ -8,8 +8,8 @@ Relay MUST assign exactly one active deadline to each non-terminal task accordin
 
 | Current status | Waiting for | Deadline | Expiration state and reason | Fee handling | Node health | Node Busy and finish |
 |---|---|---|---|---|---|---|
-| `TaskQueued` | Relay node assignment | Normal SD/LLM/video: `CreateTime +` resolved queue wait from [queue_timeout.md](./queue_timeout.md); SDFT LoRA: `CreateTime + 3 minutes + Timeout` | `TaskEndAborted`, `TaskAbortTimeout` | Full `TaskRefund`; task income MUST NOT be created | No selected node; no penalty | No selected node; `nodeFinishTask` MUST NOT run |
-| `TaskStarted`, `TaskParametersUploaded` | Node download, execution, score submission, or error report | `StartTime + Timeout` | `TaskEndAborted`, `TaskAbortTimeout` | Full `TaskRefund`; task income MUST NOT be created | Execution-timeout health penalty MUST apply | Node MUST remain `Busy` until expiration processing calls `nodeFinishTask` |
+| `TaskQueued` | Relay node assignment | Normal SD/LLM/video: `CreateTime +` resolved queue wait from [queue_timeout.md](./queue_timeout.md); SDFT LoRA: `CreateTime + 3 minutes + Timeout` | `TaskEndAborted`, `TaskAbortQueueTimeout` for ordinary tasks, `TaskAbortTimeout` for SDFT | Full `TaskRefund`; task income MUST NOT be created | No selected node; no penalty | No selected node; `nodeFinishTask` MUST NOT run |
+| `TaskStarted`, `TaskParametersUploaded` | Node download, execution, score submission, or error report | `StartTime + Timeout` | `TaskEndAborted`, `TaskAbortExecutionTimeout` for ordinary tasks, `TaskAbortTimeout` for SDFT | Full `TaskRefund`; task income MUST NOT be created | Execution-timeout health penalty MUST apply | Node MUST remain `Busy` until expiration processing calls `nodeFinishTask` |
 | `TaskScoreReady`, `TaskErrorReported` | Creator application validation | `ScoreReadyTime + task.timeout.app_validation_timeout_seconds` | `TaskEndAborted`, `TaskAbortCreatorValidationTimeout` | `TaskRefund` MUST NOT be created; the task's full fee MUST be split by successful-task DAO, node operator, and eligible delegator rules | No penalty; no success health boost | Node MUST remain `Busy` until expiration processing calls `nodeFinishTask` |
 | `TaskValidated`, `TaskGroupValidated` | Node result upload | `ValidatedTime + task.timeout.result_upload_timeout_seconds` | `TaskEndAborted`, `TaskAbortResultUploadTimeout` | Full `TaskRefund`; task income MUST NOT be created | Result-upload-timeout health penalty MUST apply | Node MUST remain `Busy` until expiration processing calls `nodeFinishTask` |
 
@@ -73,7 +73,7 @@ The persisted execution GPU and estimated completion time MUST remain immutable 
 
 Execution Timeout covers only the period from `TaskStarted` until score submission or task-error reporting. It MUST NOT include queue waiting, creator validation, or result upload.
 
-When a selected Node neither submits a score nor reports a task error before the execution deadline, Relay aborts with `TaskAbortTimeout`. The contrast with protocol task-error reporting is specified in [task_error_reporting.md](./task_error_reporting.md).
+For ordinary tasks, when a selected Node neither submits a score nor reports a task error before the execution deadline, Relay aborts with `TaskAbortExecutionTimeout`. The contrast with protocol task-error reporting is specified in [task_error_reporting.md](./task_error_reporting.md).
 
 SDFT LoRA MUST retain its creator-supplied Timeout for the complete task lifecycle and MUST NOT enter execution-parameter calibration, the per-type execution bounds, or the normal SD, LLM, and video staged timeout flow.
 
@@ -107,7 +107,7 @@ Relay MUST run one internal timeout processor and MUST check tasks every two sec
 
 The processor MUST complete expiration by using a conditional status update. Task status, ledger events, node health mutation, and `nodeFinishTask` effects MUST commit atomically.
 
-Each expiration MUST emit `TaskEndAborted` with the actual abort reason, abort issuer, and previous status. Metrics, trace data, fee handling, and QoS handling MUST distinguish `TaskAbortTimeout`, `TaskAbortCreatorValidationTimeout`, and `TaskAbortResultUploadTimeout`.
+Each expiration MUST emit `TaskEndAborted` with the actual abort reason, abort issuer, and previous status. Metrics, trace data, fee handling, and QoS handling MUST distinguish `TaskAbortQueueTimeout`, `TaskAbortExecutionTimeout`, `TaskAbortTimeout`, `TaskAbortCreatorValidationTimeout`, and `TaskAbortResultUploadTimeout`.
 
 ## Public Abort API
 

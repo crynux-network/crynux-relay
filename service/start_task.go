@@ -91,7 +91,7 @@ func GetTaskDeadline(task *models.InferenceTask) (time.Time, TaskTimeoutPhase, s
 	if task.Status == models.TaskQueued {
 		if deadline, ok := GetQueueDeadline(task); ok {
 			if UsesRelayOwnedTimeouts(task) {
-				return deadline, TaskTimeoutPhaseQueue, "relay", models.TaskAbortTimeout, true
+				return deadline, TaskTimeoutPhaseQueue, "relay", models.TaskAbortQueueTimeout, true
 			}
 			return deadline, TaskTimeoutPhaseSDFT, "relay", models.TaskAbortTimeout, true
 		}
@@ -116,7 +116,7 @@ func GetTaskDeadline(task *models.InferenceTask) (time.Time, TaskTimeoutPhase, s
 	case models.TaskStarted, models.TaskParametersUploaded:
 		if task.StartTime.Valid {
 			return task.StartTime.Time.Add(time.Duration(task.Timeout) * time.Second),
-				TaskTimeoutPhaseExecution, "node", models.TaskAbortTimeout, true
+				TaskTimeoutPhaseExecution, "node", models.TaskAbortExecutionTimeout, true
 		}
 	case models.TaskScoreReady, models.TaskErrorReported:
 		if task.ScoreReadyTime.Valid {

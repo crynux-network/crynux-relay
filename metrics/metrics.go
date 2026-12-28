@@ -432,6 +432,10 @@ func AbortReasonLabel(reason models.TaskAbortReason) string {
 	switch reason {
 	case models.TaskAbortReasonNone:
 		return "none"
+	case models.TaskAbortQueueTimeout:
+		return "queue_timeout"
+	case models.TaskAbortExecutionTimeout:
+		return "execution_timeout"
 	case models.TaskAbortTimeout:
 		return "timeout"
 	case models.TaskAbortModelDownloadFailed:

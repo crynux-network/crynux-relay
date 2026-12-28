@@ -265,7 +265,7 @@ func assignValidationGroupQosScores(tasks []*models.InferenceTask) {
 
 func shouldPersistValidationGroupTimeoutQos(task *models.InferenceTask) bool {
 	return task.Status == models.TaskEndAborted &&
-		task.AbortReason == models.TaskAbortTimeout &&
+		(task.AbortReason == models.TaskAbortTimeout || task.AbortReason == models.TaskAbortExecutionTimeout) &&
 		task.QOSScore.Valid &&
 		len(task.SelectedNode) > 0
 }

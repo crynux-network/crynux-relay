@@ -41,6 +41,10 @@ func validationGroupStatusLabel(task *models.InferenceTask) string {
 		return "ErrorReported"
 	case models.TaskEndAborted:
 		switch task.AbortReason {
+		case models.TaskAbortQueueTimeout:
+			return "AbortedQueueTimeout"
+		case models.TaskAbortExecutionTimeout:
+			return "AbortedExecutionTimeout"
 		case models.TaskAbortTimeout:
 			return "AbortedTimeout"
 		case models.TaskAbortModelDownloadFailed:

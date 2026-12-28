@@ -78,6 +78,9 @@ func TestTaskAbortReasonValuesAreAppended(t *testing.T) {
 	if TaskAbortModelNotAllowed != 11 {
 		t.Fatalf("model-not-allowed abort reason was not appended: got %d", TaskAbortModelNotAllowed)
 	}
+	if TaskAbortQueueTimeout != 12 || TaskAbortExecutionTimeout != 13 {
+		t.Fatalf("unexpected queue/execution timeout codes: %d/%d", TaskAbortQueueTimeout, TaskAbortExecutionTimeout)
+	}
 }
 
 func mustBigInt(t *testing.T, value string) BigInt {
