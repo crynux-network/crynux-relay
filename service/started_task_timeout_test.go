@@ -303,7 +303,7 @@ func TestGetTaskDeadlineRelayOwnedPhases(t *testing.T) {
 				TaskType: models.TaskTypeSD, Status: models.TaskQueued,
 				CreateTime: sql.NullTime{Time: now, Valid: true},
 			},
-			wantPhase: TaskTimeoutPhaseQueue, wantWaiter: "relay", wantReason: models.TaskAbortTimeout,
+			wantPhase: TaskTimeoutPhaseQueue, wantWaiter: "relay", wantReason: models.TaskAbortQueueTimeout,
 			want: now.Add(21600 * time.Second),
 		},
 		{
@@ -312,7 +312,7 @@ func TestGetTaskDeadlineRelayOwnedPhases(t *testing.T) {
 				TaskType: models.TaskTypeSD, Status: models.TaskStarted, Timeout: 123,
 				StartTime: sql.NullTime{Time: now, Valid: true},
 			},
-			wantPhase: TaskTimeoutPhaseExecution, wantWaiter: "node", wantReason: models.TaskAbortTimeout,
+			wantPhase: TaskTimeoutPhaseExecution, wantWaiter: "node", wantReason: models.TaskAbortExecutionTimeout,
 			want: now.Add(123 * time.Second),
 		},
 		{
@@ -336,12 +336,16 @@ func TestGetTaskDeadlineRelayOwnedPhases(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			deadline, phase, waiter, reason, ok := GetTaskDeadline(&test.task)
-			if !ok {
-				t.Fatal("expected deadline")
-			}
-			if !deadline.Equal(test.want) || phase != test.wantPhase || waiter != test.wantWaiter || reason != test.wantReason {
-				t.Fatalf("got deadline=%s phase=%s waiter=%s reason=%d", deadline, phase, waiter, reason)
+			for _, taskType := range []models.TaskType{models.TaskTypeSD, models.TaskTypeLLM, models.TaskTypeVideo} {
+				task := test.task
+				task.TaskType = taskType
+				deadline, phase, waiter, reason, ok := GetTaskDeadline(&task)
+				if !ok {
+					t.Fatal("expected deadline")
+				}
+				if !deadline.Equal(test.want) || phase != test.wantPhase || waiter != test.wantWaiter || reason != test.wantReason {
+					t.Fatalf("type=%d got deadline=%s phase=%s waiter=%s reason=%d", taskType, deadline, phase, waiter, reason)
+				}
 			}
 		})
 	}

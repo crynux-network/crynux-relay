@@ -66,9 +66,10 @@ Each item MUST return only:
 
 - task commitment;
 - found state;
-- task status;
-- abort reason;
-- task error;
+- `status`, the current task state;
+- `abort_reason`, Relay's reason for `TaskEndAborted`;
+- `task_error`, the selected Node's [original error classification](./task_error_reporting.md#interpreting-task-status-responses);
+- `error_message`, the Node's explanation or an empty string;
 - sequence;
 - sampling seed;
 - selected execution GPU name and GPU VRAM when available;

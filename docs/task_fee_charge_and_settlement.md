@@ -102,7 +102,7 @@ The permitted `TaskIncome`, `DaoTaskShare`, and `UserDelegation` rows MUST follo
 
 For `TaskAbortCreatorValidationTimeout`, Relay MUST settle only that task's own fee and MUST NOT use validation-group QoS-weighted allocation. Relay MUST NOT assign a validation rank, update group `Q_long`, apply a result-upload health boost, or apply a node health penalty.
 
-`TaskAbortTimeout`, `TaskAbortResultUploadTimeout`, `TaskAbortCreatorCancelled`, `TaskAbortModelDownloadFailed`, `TaskAbortIncorrectResult`, `TaskAbortTaskFeeTooLow`, `TaskAbortGroupTimeout`, and `TaskAbortErrorReported` MUST use the `TaskEndAborted` full-refund rule and MUST NOT create task income.
+`TaskAbortQueueTimeout`, `TaskAbortExecutionTimeout`, `TaskAbortTimeout`, `TaskAbortResultUploadTimeout`, `TaskAbortCreatorCancelled`, `TaskAbortModelDownloadFailed`, `TaskAbortIncorrectResult`, `TaskAbortTaskFeeTooLow`, `TaskAbortGroupTimeout`, and `TaskAbortErrorReported` MUST use the `TaskEndAborted` full-refund rule and MUST NOT create task income.
 
 `TaskAbortErrorReported` MUST refund the full task fee because the task was rejected for a deterministic argument error and did not produce a successful paid GPU execution result. Relay MUST NOT pay the selected Node for detecting an invalid task. Protocol behavior for this abort reason is specified in [task_error_reporting.md](./task_error_reporting.md).
 

@@ -123,6 +123,10 @@ func taskStatusLabel(status models.TaskStatus, abortReason models.TaskAbortReaso
 		return "Success"
 	case models.TaskEndAborted:
 		switch abortReason {
+		case models.TaskAbortQueueTimeout:
+			return "Queue Timeout"
+		case models.TaskAbortExecutionTimeout:
+			return "Execution Timeout"
 		case models.TaskAbortTimeout:
 			return "Timeout"
 		case models.TaskAbortModelDownloadFailed:

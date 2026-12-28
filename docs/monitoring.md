@@ -29,7 +29,7 @@ Metric labels MUST stay low-cardinality. Per-node breakdowns stay in the databas
 | `hf_model_id` | The Hugging Face repository of a model file held by a node. Cardinality is bounded because the `relay_model_nodes` gauge exports only the top 50 repositories by on-disk node count. |
 | `state` | Model holding state on a node: `on_disk` or `in_memory`. |
 | `gpu` | The exact `RequiredGPU` name for GPU-pinned tasks, `any` otherwise. |
-| `reason` | Task abort reason: `none`, `timeout`, `model_download_failed`, `incorrect_result`, `task_fee_too_low`, `group_timeout`, `error_reported`, `creator_cancelled`, `creator_validation_timeout`, or `result_upload_timeout`. |
+| `reason` | Task abort reason: `none`, `timeout`, `queue_timeout`, `execution_timeout`, `model_download_failed`, `incorrect_result`, `task_fee_too_low`, `group_timeout`, `error_reported`, `creator_cancelled`, `creator_validation_timeout`, or `result_upload_timeout`. |
 | `status` (aborted task) | The task status enum name at the moment of the abort: `TaskQueued`, `TaskParametersUploaded`, `TaskErrorReported`, `TaskScoreReady`, `TaskValidated`, or `TaskGroupValidated`. `TaskStarted` is split by `delivered_time` into `TaskStartedDelivered` and `TaskStartedUndelivered`. The status and reason together MUST identify queue, execution, creator-validation, and result-upload expiration. |
 | `status` (terminal task) | Terminal status: `success`, `group_success`, `group_refund`, or `invalidated`. |
 | `status` (node) | Node status: `quit`, `available`, `busy`, `pending_pause`, `pending_quit`, or `paused`. |
@@ -59,7 +59,7 @@ Counters and histograms MUST be incremented at the task and node state transitio
 | `relay_model_downloads_expired_total` | counter | `vram_tier` | A pending download selection transitions to `expired` at the download deadline without completion. |
 | `relay_task_result_download_bytes_total` | counter | `task_type` | Whole-task result bytes streamed by `GET /v1/inference_tasks/:task_id_commitment/results` (`task_type` is `sd`, `llm`, or `video`). |
 
-`relay_tasks_aborted_total` MUST preserve the exact timeout reason. `TaskAbortTimeout`, `TaskAbortCreatorValidationTimeout`, and `TaskAbortResultUploadTimeout` MUST NOT be combined into one generic timeout series. Fee and QoS dashboards MUST use both `reason` and prior `status` to distinguish responsibility.
+`relay_tasks_aborted_total` MUST preserve the exact timeout reason. `TaskAbortQueueTimeout`, `TaskAbortExecutionTimeout`, `TaskAbortTimeout`, `TaskAbortCreatorValidationTimeout`, and `TaskAbortResultUploadTimeout` MUST NOT be combined into one generic timeout series. Fee and QoS dashboards MUST use both `reason` and prior `status` to distinguish responsibility.
 
 ## Execution Parameter Metrics
 
@@ -99,7 +99,7 @@ When metrics are enabled, Relay MUST run a gauge collector goroutine on a 30-sec
 |--------|--------|-------|
 | `relay_task_queue_depth` | none | Count of tasks in `TaskQueued` status. |
 | `relay_nodes` | `status` | Count of nodes per node status. Every status label MUST be set on every tick, including zero values. |
-| `relay_nodes_failing_30m` | none | Count of distinct `selected_node` values on tasks with `TaskEndAborted`, a node-attributed `TaskAbortTimeout` or `TaskAbortResultUploadTimeout`, and an update time within the last 30 minutes. `TaskAbortCreatorValidationTimeout` MUST NOT contribute. |
+| `relay_nodes_failing_30m` | none | Count of distinct `selected_node` values on tasks with `TaskEndAborted`, a node-attributed timeout (`TaskAbortExecutionTimeout`, `TaskAbortTimeout`, or `TaskAbortResultUploadTimeout`), and an update time within the last 30 minutes. `TaskAbortCreatorValidationTimeout` MUST NOT contribute. |
 | `relay_nodes_alive` | none | Count of nodes with `last_seen_time` within the last 2 minutes. |
 | `relay_model_nodes` | `hf_model_id`, `state` | Distinct node counts per Hugging Face repository: `on_disk` counts nodes with any model file of the repository in `node_models`, `in_memory` counts nodes whose in-memory model contains any model file of the repository. On every tick, all series of this gauge MUST be replaced with the top 50 repositories ranked by on-disk node count descending, breaking ties by in-memory node count descending and then by repository ascending; repositories outside the top 50 MUST be removed. |
 

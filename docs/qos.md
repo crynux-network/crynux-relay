@@ -67,7 +67,7 @@ Tasks within a group are sorted by execution time (fastest first). The fixed sco
 
 Special cases:
 - A task already in `TaskEndAborted` when an otherwise permitted group validation begins MUST receive a score of **0**.
-- A validation-group task aborted due to `TaskAbortTimeout` MUST contribute that **0** score to the selected node's rolling long-term QoS average when the same group contains at least one non-aborted task.
+- An assigned validation-group task aborted due to `TaskAbortExecutionTimeout` or `TaskAbortTimeout` MUST contribute that **0** score to the selected node's rolling long-term QoS average when the same group contains at least one non-aborted task.
 - If **all 3 tasks** in a group are aborted, QoS scores are set to NULL (not valid) and are **not included** in any node's rolling average.
 - If any group member has `TaskAbortCreatorValidationTimeout`, Relay MUST permanently reject validation of the group. No member of that group MUST receive a validation rank, task QoS score, or `Q_long` update.
 
@@ -92,7 +92,7 @@ Each node carries a **health multiplier** `H` (range 0.0 to 1.0, default 1.0).
 
 #### Penalty on Node-Attributed Timeout
 
-Relay MUST apply the health penalty when an assigned task expires during node execution with `TaskAbortTimeout` or during result upload with `TaskAbortResultUploadTimeout`. Relay MUST NOT apply it for a queued `TaskAbortTimeout` or `TaskAbortCreatorValidationTimeout`.
+Relay MUST apply the health penalty when an assigned task expires during node execution (`TaskAbortExecutionTimeout` or `TaskAbortTimeout`) or during result upload with `TaskAbortResultUploadTimeout`. Relay MUST NOT apply it for `TaskAbortQueueTimeout`, a queued `TaskAbortTimeout` or `TaskAbortCreatorValidationTimeout`.
 
 For each node-attributed timeout, Relay MUST update the health multiplier by this two-stage rule based on current effective health:
 
@@ -176,7 +176,7 @@ Relay MUST use the following `event_type` values:
 | `validation_group_rank_2` | A validation-group task receives rank 2 and task QoS score 5, then updates `Q_long`. |
 | `validation_group_rank_3` | A validation-group task receives rank 3 and task QoS score 2, then updates `Q_long`. |
 | `validation_group_aborted` | A validation-group task receives the special abort task QoS score 0, then updates `Q_long`. |
-| `task_timeout_penalty` | `TaskAbortTimeout` during node execution or `TaskAbortResultUploadTimeout` applies the short-term health penalty. |
+| `task_timeout_penalty` | An execution timeout (`TaskAbortExecutionTimeout` or execution-stage `TaskAbortTimeout`) or `TaskAbortResultUploadTimeout` applies the short-term health penalty. |
 | `task_result_upload_success_boost` | A validated task result upload succeeds and applies the short-term health boost. |
 | `validation_group_matched_boost` | A validation-group comparison accepts the node result and applies the short-term health boost. |
 | `node_join_health_reset` | Node join or rejoin resets short-term health to full health. |

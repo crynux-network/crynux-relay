@@ -87,6 +87,8 @@ const (
 	TaskAbortResultUploadTimeout
 	TaskAbortNodeSlashed
 	TaskAbortModelNotAllowed
+	TaskAbortQueueTimeout
+	TaskAbortExecutionTimeout
 )
 
 type TaskError uint8
@@ -404,7 +406,7 @@ func GetTimeoutAbortedNodeCount(ctx context.Context, db *gorm.DB, since time.Tim
 	if err := db.WithContext(dbCtx).Model(&InferenceTask{}).
 		Select("count(distinct selected_node)").
 		Where("status = ?", TaskEndAborted).
-		Where("abort_reason IN ?", []TaskAbortReason{TaskAbortTimeout, TaskAbortResultUploadTimeout}).
+		Where("abort_reason IN ?", []TaskAbortReason{TaskAbortTimeout, TaskAbortExecutionTimeout, TaskAbortResultUploadTimeout}).
 		Where("selected_node <> ?", "").
 		Where("updated_at >= ?", since).
 		Find(&res).Error; err != nil {

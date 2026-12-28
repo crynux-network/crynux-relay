@@ -626,6 +626,8 @@ func SetTaskStatusEndAborted(ctx context.Context, db *gorm.DB, originTask *model
 				// existing code paths: any path that clears a node's current task
 				// also ends that task in the same transaction.
 				if task.AbortReason == models.TaskAbortTimeout ||
+					task.AbortReason == models.TaskAbortQueueTimeout ||
+					task.AbortReason == models.TaskAbortExecutionTimeout ||
 					task.AbortReason == models.TaskAbortCreatorValidationTimeout ||
 					task.AbortReason == models.TaskAbortResultUploadTimeout {
 					return err
@@ -673,7 +675,7 @@ func SetTaskStatusEndAborted(ctx context.Context, db *gorm.DB, originTask *model
 					})
 				}
 			}
-			penalizeExecutionTimeout := task.AbortReason == models.TaskAbortTimeout &&
+			penalizeExecutionTimeout := (task.AbortReason == models.TaskAbortTimeout || task.AbortReason == models.TaskAbortExecutionTimeout) &&
 				(lastStatus == models.TaskStarted || lastStatus == models.TaskParametersUploaded)
 			penalizeResultUploadTimeout := task.AbortReason == models.TaskAbortResultUploadTimeout
 			if penalizeExecutionTimeout || penalizeResultUploadTimeout {
